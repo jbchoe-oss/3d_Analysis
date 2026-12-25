@@ -23,6 +23,7 @@ for _ in range(1200):
     if w.centralWidget().isEnabled():
         break
 assert w.summary.isVisible() and w.ribbon.currentIndex()==2
+assert w.combo.currentText()=="Gravity" and w.fig.axes
 cell=w.summary.visualItemRect(w.summary.item(1,0))
 QTest.mouseClick(w.summary.viewport(),Qt.LeftButton,pos=cell.center())
 assert w.combo.currentText()=="Wind"

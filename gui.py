@@ -157,7 +157,7 @@ class Window(W.QMainWindow):
         split.insertWidget(0,ui.explorer(self))
         split.setSizes([190,790,300])
         split.setStretchFactor(1,1)
-        self.combo.setPlaceholderText("Load combination")
+        self.combo.setToolTip("Load combination")
         self.statusBar().addPermanentWidget(W.QLabel("kN    |    m    |    Y up     "))
         self.mode.currentIndexChanged.connect(self.draw)
         self.combo.currentIndexChanged.connect(self.draw)
