@@ -1,0 +1,160 @@
+"""3D frame and compression-only mat analysis. Units: kN, m, rad."""
+import argparse
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+from Pynite import FEModel3D
+
+DOFS = ("FX", "FY", "FZ", "MX", "MY", "MZ")
+
+
+def number(x):
+    if type(x) not in (int, float) or not math.isfinite(x):
+        raise ValueError(f"Invalid number: {x}")
+    return x
+
+
+def positive(x):
+    if number(x) <= 0:
+        raise ValueError(f"Expected positive value: {x}")
+    return x
+
+
+def build(data):
+    m = FEModel3D()
+    mat, frame = data["mat"], data["frame"]
+    for name, prop in [("concrete", mat), ("frame", frame)]:
+        e, nu = positive(prop["E"]), number(prop["nu"])
+        if not -1 < nu < 0.5:
+            raise ValueError("Invalid Poisson ratio")
+        m.add_material(name, e, e / (2 * (1 + nu)), nu, 0)
+    m.add_section("section", *(positive(frame[k]) for k in ("A", "Iy", "Iz", "J")))
+    X, Z, t, mesh, ks = (positive(mat[k]) for k in ("X", "Z", "thickness", "mesh", "ks"))
+    coords = data["nodes"]
+    bases = []
+    for xyz in coords.values():
+        x, y, z = map(number, xyz)
+        if y < 0 or (y == 0 and not (0 <= x <= X and 0 <= z <= Z)):
+            raise ValueError("Invalid frame base or elevation")
+        if y == 0:
+            bases.append((x, z))
+    if not bases or len(set(map(tuple, coords.values()))) != len(coords):
+        raise ValueError("Missing base or duplicate coordinates")
+    xs, zs = zip(*bases)
+    m.add_mat_foundation("mat", mesh, X, Z, t, "concrete", ks,
+                         x_control=sorted(set(xs)), y_control=sorted(set(zs)))
+    mat_model = m.mats["mat"]
+    mat_model.generate()
+    soil = list(mat_model.nodes.values())
+
+    def joint(x, z):
+        matches = [n.name for n in soil if abs(n.X-x) < 1e-8 and abs(n.Z-z) < 1e-8]
+        if len(matches) != 1:
+            raise ValueError(f"Ambiguous or missing mat node at {x}, {z}")
+        return matches[0]
+
+    # Remove only the three in-plane rigid-body modes.
+    m.def_support(joint(0, 0), True, False, True, False, False, False)
+    m.def_support(joint(X, 0), False, False, True, False, False, False)
+    ids = {}
+    for key, (x, y, z) in coords.items():
+        ids[key] = joint(x, z) if y == 0 else m.add_node("frame_" + key, x, y, z)
+    edges = set()
+    for name, (a, b) in data["members"].items():
+        edge = frozenset((a, b))
+        if a == b or edge in edges:
+            raise ValueError("Zero length or duplicate member")
+        edges.add(edge)
+        m.add_member(name, ids[a], ids[b], "frame", "section")
+    if not edges or set.union(set(), *edges) != set(ids):
+        raise ValueError("Unused frame node or empty frame")
+    area = sum(n.spring_DY[0] / ks for n in soil)
+    if not math.isclose(area, X*Z, rel_tol=1e-8):
+        raise ValueError("Tributary area mismatch")
+    return m, ids, soil
+
+
+def solve(data, combo):
+    # Separate models prevent carrying an active set across load combinations.
+    m, ids, soil = build(data)
+    residual = np.zeros(6)
+    scale = np.ones(6)
+
+    def accumulate(n, forces):
+        v = np.array(forces, dtype=float)
+        v[3:] += np.cross([n.X, n.Y, n.Z], v[:3])
+        residual[:] += v
+        scale[:] += abs(v)
+
+    for case, factor in data["combinations"][combo].items():
+        for key, dof, load in data["loads"][case]:
+            value = number(load) * number(factor)
+            m.add_node_load(ids[key], dof, value, case="combined")
+            accumulate(m.nodes[ids[key]], np.eye(6)[DOFS.index(dof)] * value)
+    if residual[1] >= 0:
+        raise ValueError("Compression-only mat requires net downward loading")
+    m.add_load_combo("result", {"combined": 1})
+    m.analyze(max_iter=100)
+    springs = []
+    for n in soil:
+        k = n.spring_DY[0]
+        area = k / data["mat"]["ks"]
+        s = -n.DY["result"]
+        r = [getattr(n, "Rxn"+d)["result"] for d in DOFS]
+        if not math.isclose(r[1], k*max(0, s), rel_tol=1e-6, abs_tol=1e-7):
+            raise ValueError("Inconsistent spring reaction")
+        accumulate(n, r)
+        springs.append(dict(node=n.name, x=n.X, z=n.Z, area_m2=area,
+                            settlement_mm=s*1000, pressure_kPa=max(0, r[1])/area,
+                            reaction_kN=r[:3], uplift=bool(s < -1e-10)))
+    if not np.all(np.abs(residual) <= 1e-6 * scale):
+        raise ValueError(f"Unbalanced forces/moments: {residual}")
+    pressure = [p["pressure_kPa"] for p in springs]
+    area = sum(p["area_m2"] for p in springs)
+    contact = sum(p["area_m2"] for p in springs if p["settlement_mm"] > 1e-7)
+    if contact == 0:
+        raise ValueError("No compressive contact")
+    summary = dict(reaction_kN=sum(p["reaction_kN"][1] for p in springs),
+                   contact_m2=contact, contact_pct=100*contact/area,
+                   uplift_nodes=sum(p["uplift"] for p in springs),
+                   uplift_m2=sum(p["area_m2"] for p in springs if p["uplift"]),
+                   min_kPa=min(pressure), max_kPa=max(pressure),
+                   max_settlement_mm=max(p["settlement_mm"] for p in springs))
+    nodes = {key: [getattr(m.nodes[node], d)["result"] for d in
+                   ("DX","DY","DZ","RX","RY","RZ")] for key, node in ids.items()}
+    members = {key: [sub.f("result").flatten().tolist() for sub in member.sub_members.values()]
+               for key, member in m.members.items()}
+    plates = {key: dict(nodes=[n.name for n in (q.i_node,q.j_node,q.m_node,q.n_node)],
+                        moment=q.moment(combo_name="result").flatten().tolist(),
+                        shear=q.shear(combo_name="result").flatten().tolist())
+              for key, q in m.quads.items()}
+    return dict(summary=summary, residual=residual.tolist(), springs=springs,
+                nodes=nodes, members=members, plates=plates)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("model", nargs="?", type=Path, default=Path(__file__).with_name("example.json"))
+    parser.add_argument("-o", type=Path, default=Path("results/report.json"))
+    args = parser.parse_args()
+    try:
+        data = json.loads(args.model.read_text(encoding="utf-8-sig"))
+        if not data["combinations"] or args.model.resolve() == args.o.resolve():
+            raise ValueError("Check load combinations and output path")
+        result = {c: solve(data, c) for c in data["combinations"]}
+        report = json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2)
+        args.o.parent.mkdir(parents=True, exist_ok=True)
+        args.o.write_text(report, encoding="utf-8")
+        for name, case in result.items():
+            s = case["summary"]
+            print(f"{name}: Ry={s['reaction_kN']:.3f} kN, contact={s['contact_pct']:.1f}%, "
+                  f"uplift={s['uplift_nodes']} nodes, q_max={s['max_kPa']:.3f} kPa")
+        print(args.o)
+    except Exception as exc:
+        parser.exit(1, f"Analysis failed: {type(exc).__name__}: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
