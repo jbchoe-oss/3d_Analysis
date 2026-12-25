@@ -24,7 +24,7 @@ def positive(x):
 
 
 def build(data):
-    if set(data) - {"limits"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
+    if set(data) - {"limits","zones"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
         raise ValueError("Check model keys against example.json")
     if set(data["mat"]) != {"X","Z","thickness","mesh","ks","E","nu"} or set(data["frame"]) != {"E","nu","A","Iy","Iz","J"}:
         raise ValueError("Check mat and frame properties against example.json")
@@ -48,6 +48,18 @@ def build(data):
     if not bases or len(set(map(tuple, coords.values()))) != len(coords):
         raise ValueError("Missing base or duplicate coordinates")
     xs, zs = zip(*bases)
+    zones = []
+    xs, zs = set(xs), set(zs)
+    for rect in data.get("zones", {}).values():
+        a,b,c,d,k = map(number,rect)
+        if not (0 <= a < b <= X and 0 <= c < d <= Z and k > 0):
+            raise ValueError("Expected zone [xmin,xmax,zmin,zmax,ks] within mat")
+        for i,j,u,v,_ in zones:
+            if max(i,a)<min(j,b) and max(c,u)<min(d,v):
+                raise ValueError("Overlapping soil zones")
+        zones.append((a,b,c,d,k))
+        xs.update((a,b))
+        zs.update((c,d))
     m.add_mat_foundation("mat", mesh, X, Z, t, "concrete", ks,
                          x_control=sorted(set(xs) | {X/2}), y_control=sorted(set(zs) | {Z/2}))
     mat_model = m.mats["mat"]
@@ -78,12 +90,24 @@ def build(data):
     area = sum(n.spring_DY[0] / ks for n in soil)
     if not math.isclose(area, X*Z, rel_tol=1e-8):
         raise ValueError("Tributary area mismatch")
-    return m, ids, soil
+    # Sum the contributions on each side of a material boundary separately.
+    parts = {n.name: [] for n in soil}
+    for q in m.quads.values():
+        corners = (q.i_node,q.j_node,q.m_node,q.n_node)
+        x, z = (q.i_node.X+q.m_node.X)/2, (q.i_node.Z+q.m_node.Z)/2
+        modulus = next((k for a,b,c,d,k in zones if a<x<b and c<z<d), ks)
+        quarter = abs((q.m_node.X-q.i_node.X)*(q.m_node.Z-q.i_node.Z))/4
+        for n in corners:
+            parts[n.name].append((quarter,modulus))
+    for n in soil:
+        stiffness = sum(a*k for a,k in parts[n.name])
+        m.def_support_spring(n.name,"DY",stiffness,"-")
+    return m, ids, soil, parts
 
 
 def solve(data, combo):
     # Separate models prevent carrying an active set across load combinations.
-    m, ids, soil = build(data)
+    m, ids, soil, parts = build(data)
     residual = np.zeros(6)
     scale = np.ones(6)
 
@@ -105,7 +129,7 @@ def solve(data, combo):
     springs = []
     for n in soil:
         k = n.spring_DY[0]
-        area = k / data["mat"]["ks"]
+        area = sum(a for a,_ in parts[n.name])
         s = -n.DY["result"]
         r = [getattr(n, "Rxn"+d)["result"] for d in DOFS]
         if not math.isclose(r[1], k*max(0, s), rel_tol=1e-6, abs_tol=1e-7):
@@ -113,6 +137,8 @@ def solve(data, combo):
         accumulate(n, r)
         springs.append(dict(node=n.name, x=n.X, z=n.Z, area_m2=area,
                             settlement_mm=s*1000, pressure_kPa=max(0, r[1])/area,
+                            peak_kPa=max(ks*max(s,0) for _,ks in parts[n.name]),
+                            stiffness=k, displacement=[n.DX["result"],-s,n.DZ["result"]],
                             reaction_kN=r[:3], uplift=bool(s < -1e-10)))
     if not np.all(np.abs(residual) <= 1e-6 * scale):
         raise ValueError(f"Unbalanced forces/moments: {residual}")
@@ -125,7 +151,7 @@ def solve(data, combo):
                    lumped_contact_m2=lumped,
                    uplift_nodes=sum(p["uplift"] for p in springs),
                    lumped_uplift_m2=sum(p["area_m2"] for p in springs if p["uplift"]),
-                   min_kPa=min(pressure), max_kPa=max(pressure),
+                   min_kPa=min(pressure), max_kPa=max(p["peak_kPa"] for p in springs),
                    max_settlement_mm=max(p["settlement_mm"] for p in springs))
     nodes = {key: [getattr(m.nodes[node], d)["result"] for d in
                    ("DX","DY","DZ","RX","RY","RZ")] for key, node in ids.items()}
