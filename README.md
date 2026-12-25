@@ -1,5 +1,6 @@
 # 3D_Analysis · 골조와 매트기초 통합해석
 
+[모델 편집 및 결과표 사용법](RESULTS.md) · 지내력, 지점반력, 절점변위, 부재력과 조합별 극값
 **[GUI 검증 예제 5개](references/README.md)** · Windows에서는 Python 3.12 설치 후 Start_GUI.bat 실행 → REFERENCE TESTS → Load & run test.
 
 Python 3.12와 PyNiteFEA 3.4.0으로 검증한 명령행 프로그램이다. 기둥 하단과 기초판이 절점을 공유하며, 조합마다 새 모델에서 압축전용 Winkler 스프링의 접촉 상태를 반복 계산한다.

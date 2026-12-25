@@ -5,7 +5,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib import colormaps
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
-FORCES = ["Axial","Shear Fy","Shear Fz","Moment My","Moment Mz"]
+FORCES = ["Axial","Shear Fy","Shear Fz","Moment My","Moment Mz","Torsion Mx"]
 PLATES = ["Mx","My","Mxy","Qx","Qy","DX","DY","DZ","Pressure","Settlement"]
 PM = ["P–My","P–Mz","P–My–Mz","Section"]
 
@@ -22,7 +22,7 @@ def member_plot(fig,case,name,field):
         ax.annotate(f"{v:.3g}",(s,v),xytext=(0,7),textcoords="offset points",ha="center")
     ax.margins(.15)
     ax.set(title=f"{name}   /   {field}",xlabel="Distance from i (m)",
-           ylabel="kN·m" if field.startswith("Moment") else "kN")
+           ylabel="kN·m" if field.startswith(("Moment","Torsion")) else "kN")
     ax.grid(alpha=.18)
 
 

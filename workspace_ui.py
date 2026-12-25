@@ -85,6 +85,7 @@ def ribbon(win,box,refs):
     for name,symbol in [("Footprint","plate"),("Materials","grid"),("Section","beam"),
                         ("RC column","column"),("Supports","support"),("Loads","load")]:
         cmd(model,name,symbol,lambda checked=False,k=name:win.properties(k))
+    cmd(model,"Draft","frame",win.draft)
     cmd(model,"Preview","frame",win.preview)
     run(model)
     analysis = tab("Analysis")
@@ -93,12 +94,14 @@ def ribbon(win,box,refs):
         cmd(analysis,name,"load" if "oad" in name else "grid",
             lambda checked=False,k=key:win.section.setCurrentText(k))
     cmd(analysis,"Preview","frame",win.preview)
+    cmd(analysis,"Show loads","load",lambda:win.mode.setCurrentIndex(10))
     run(analysis)
     results = tab("Postprocessing")
     for idx,(label,symbol) in enumerate([("Model","frame"),("Deformed","frame"),("Pressure","plate"),
             ("Settlement","plate"),("Forces","graph"),("Plate plan","grid"),("Plate 3D","plate"),
-            ("P–M","graph"),("Elevation","beam")]):
+            ("P–M","graph"),("Elevation","beam"),("Diagrams","graph")]):
         cmd(results,label,symbol,lambda checked=False,i=idx:win.mode.setCurrentIndex(i))
+    cmd(results,"Reactions","support",lambda:win.mode.setCurrentIndex(11))
     cmd(results,"Export results","export",win.export)
     results.addStretch()
     tests = tab("Reference tests")
@@ -117,7 +120,7 @@ def explorer(win):
         ("Geometry",["nodes","members","shape","mat"]),
         ("Properties",["frame","column","zones","supports"]),
         ("Analysis",["loads","member_loads","combinations","limits","settings"]),
-        ("Results",[0,1,2,3,4,5,6,7,8])]:
+        ("Results",list(range(win.mode.count())))]:
         root = W.QTreeWidgetItem(tree,[group])
         font = root.font(0)
         font.setBold(True)

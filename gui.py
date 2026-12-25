@@ -12,6 +12,7 @@ from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 import reference
+import postprocess
 import workspace_ui as ui
 from PySide6.QtGui import QColor
 from analyze import build
@@ -109,14 +110,16 @@ class Window(W.QMainWindow):
             layout.addWidget(b)
         right = W.QWidget()
         split.addWidget(right)
-        split.addWidget(left)
+        self.side = W.QTabWidget()
+        self.side.addTab(left,"Properties")
+        split.addWidget(self.side)
         view = W.QVBoxLayout(right)
         view.setContentsMargins(3,3,3,3)
         row = W.QHBoxLayout()
         view.addLayout(row)
         self.mode = W.QComboBox()
         self.mode.addItems(["3D model","Deformed","Pressure · kPa","Settlement · mm"])
-        self.mode.addItems(["Member forces","Plate plan","Plate 3D","RC interaction","Frame elevation"])
+        self.mode.addItems(["Member forces","Plate plan","Plate 3D","RC interaction","Frame elevation","Beam diagrams","Applied loads","Reactions"])
         self.detail = W.QComboBox()
         self.member = W.QComboBox()
         self.combo = W.QComboBox()
@@ -155,13 +158,20 @@ class Window(W.QMainWindow):
         self.checks.hide()
         view.addWidget(self.checks)
         split.insertWidget(0,ui.explorer(self))
-        split.setSizes([190,790,300])
+        split.setSizes([180,650,450])
         split.setStretchFactor(1,1)
         self.combo.setToolTip("Load combination")
         self.statusBar().addPermanentWidget(W.QLabel("kN    |    m    |    Y up     "))
         self.mode.currentIndexChanged.connect(self.draw)
         self.combo.currentIndexChanged.connect(self.draw)
         self.factor.valueChanged.connect(self.draw)
+        self.browser = postprocess.Browser(self)
+        self.side.addTab(self.browser,"Result tables")
+        self.browser.refresh()
+        self.mode.currentIndexChanged.connect(self.sync_table)
+        self.section.currentTextChanged.connect(lambda _:self.side.setCurrentIndex(0))
+        self.member.currentTextChanged.connect(self.browser.refresh)
+        self.combo.currentTextChanged.connect(self.browser.refresh)
         self.load(ROOT/"example.json")
 
     def run_reference(self):
@@ -197,6 +207,26 @@ class Window(W.QMainWindow):
         self.checks.hide()
         self.verdict.setText("Choose a benchmark to compare against theory")
 
+    def sync_table(self,mode):
+        index={1:0,2:7,3:5,4:3,5:4,6:4,9:8,11:1}.get(mode)
+        if self.results and index is not None and not self.browser.locating:
+            self.side.setCurrentIndex(1)
+            self.browser.kind.setCurrentIndex(index)
+
+    def draft(self):
+        from drafting import Draft
+        try:
+            data=self.read()
+            build(data)
+            dlg=Draft(self,data)
+            if dlg.exec():
+                self.fill(dlg.data)
+                self.dirty=True
+                self.mode.setCurrentIndex(0)
+                self.section.setCurrentText("members")
+        except Exception as exc:
+            self.error(exc)
+
     def properties(self,kind):
         try:
             model = self.read()
@@ -211,11 +241,11 @@ class Window(W.QMainWindow):
 
     def options(self):
         mode = self.mode.currentIndex()
-        self.member.setVisible(mode in (4,7))
-        self.detail.setVisible(mode>=4)
+        self.member.setVisible(mode in (4,7,9))
+        self.detail.setVisible(4<=mode<=10)
         self.detail.blockSignals(True)
         self.detail.clear()
-        self.detail.addItems({4:FORCES,5:PLATES,6:PLATES,7:PM,8:["XY","ZY","XZ"]}.get(mode,[]))
+        self.detail.addItems({10:list(dict.fromkeys([*getattr(self,"data",{}).get("loads",{}),*getattr(self,"data",{}).get("member_loads",{})])),9:FORCES,4:FORCES,5:PLATES,6:PLATES,7:PM,8:["XY","ZY","XZ"]}.get(mode,[]))
         self.detail.blockSignals(False)
 
     def invalidate(self):
@@ -224,6 +254,7 @@ class Window(W.QMainWindow):
         self.dirty_view = True
         self.summary.hide()
         self.results = {}
+        self.browser.refresh()
         self.stats.setText("Model changed. Preview or run to update.")
         self.fig.clear()
         self.canvas.draw_idle()
@@ -368,6 +399,7 @@ class Window(W.QMainWindow):
                 self.summary.update_cases(self.results)
                 self.ribbon.setCurrentIndex(2)
             self.combo.addItems(list(self.results))
+            self.side.setCurrentIndex(1)
             self.mode.setCurrentIndex(2)
             self.draw()
             self.show_checks()
@@ -388,6 +420,16 @@ class Window(W.QMainWindow):
             return
         field,key = tag
         self.section.setCurrentText(field)
+        if self.results:
+            self.side.setCurrentIndex(1)
+            self.browser.kind.setCurrentIndex(3 if field=="members" else 0)
+            if field=="nodes":
+                self.browser.search.clear()
+                for row,values in enumerate(self.browser.values):
+                    if values[1]==key and values[0]==self.combo.currentText():
+                        self.browser.table.selectRow(row)
+                        self.browser.table.scrollToItem(self.browser.table.item(row,1))
+                        break
         if field=="members":
             self.member.setCurrentText(key)
         t = self.tables[field]
@@ -413,7 +455,7 @@ class Window(W.QMainWindow):
             self.stats.setText("Run analysis for displacement and pressure results.   |   kN · m · Y up")
         field = self.detail.currentText()
         name = self.member.currentText()
-        if not case and mode not in (0,7,8):
+        if not case and mode not in (0,7,8,10):
             self.fig.text(.5,.5,"Run analysis (F5) to display results",ha="center")
             self.canvas.draw_idle()
             return
@@ -510,6 +552,12 @@ class Window(W.QMainWindow):
             ax.set(xlabel="X (m)",ylabel="Z (m)",zlabel="Y (m)")
             ax.view_init(24,-52)
             ax.set_title("Drag to rotate   /   Middle: pan   /   Right: zoom   /   Click a joint or member")
+            if mode==10:
+                postprocess.vectors(ax,self,case,field)
+            if mode==11 and case:
+                postprocess.vectors(ax,self,case,None)
+            if mode==9 and case:
+                postprocess.diagrams(ax,self,case,field)
         self.canvas.draw_idle()
 
 

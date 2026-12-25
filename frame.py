@@ -54,7 +54,7 @@ def stations(member):
         for x in sorted(steps):
             rows.append([offset+x, sub.axial(x,"result"),
                          sub.shear("Fy",x,"result"),sub.shear("Fz",x,"result"),
-                         sub.moment("My",x,"result"),sub.moment("Mz",x,"result")])
+                         sub.moment("My",x,"result"),sub.moment("Mz",x,"result"),sub.torque(x,"result")])
         offset += sub.L()
     return rows
 

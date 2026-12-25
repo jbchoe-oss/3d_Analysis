@@ -154,7 +154,7 @@ def solve(data, combo):
     for n in m.nodes.values():
         vector = [getattr(n,"Rxn"+d)["result"] for d in DOFS]
         accumulate(n,vector)
-        if any(getattr(n,"support_"+d) for d in ("DX","DY","DZ","RX","RY","RZ")):
+        if n.name in parts or any(getattr(n,"support_"+d) for d in ("DX","DY","DZ","RX","RY","RZ")):
             reactions[n.name] = dict(xyz=[n.X,n.Y,n.Z], total=vector)
     springs = []
     for n in soil:
@@ -202,6 +202,8 @@ def solve(data, combo):
                    fixed_vertical_kN=sum(n.RxnFY["result"] for n in m.nodes.values() if n.support_DY))
     return dict(summary=summary, foundation=evaluate(data, combo, nodes, summary), residual=residual.tolist(), springs=springs,
                 nodes=nodes, members=members, plates=plates, restraints=reactions,
+                mesh_dofs={n.name:[getattr(n,d)["result"] for d in ("DX","DY","DZ","RX","RY","RZ")]
+                           for n in soil},
                 node_ids=ids, stations={k:stations(v) for k,v in m.members.items()})
 
 
