@@ -1,0 +1,353 @@
+"""Desktop model editor and solver, with a separate analysis process."""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from PySide6 import QtWidgets as W
+from PySide6.QtCore import QProcess, Qt
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+from matplotlib.figure import Figure
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+from analyze import build
+
+ROOT = Path(__file__).resolve().parent
+FIELDS = {
+    "mat": "Dimensions in m  /  E in kPa  /  ks in kN/m³",
+    "frame": "E in kPa  /  A in m²  /  Iy, Iz, J in m⁴",
+    "nodes": "Node : [X, Y, Z] in m. Y is up.",
+    "members": "Member : [start node, end node]",
+    "loads": "Case : [[node, FX/FY/FZ/MX/MY/MZ, value], ...]",
+    "combinations": "Combination : {case: factor, ...}",
+    "zones": "Zone : [xmin, xmax, zmin, zmax, ks]",
+    "limits": "Per combination. See README for units."
+}
+
+
+def decode(text):
+    def unique(items):
+        d = dict(items)
+        if len(d) != len(items):
+            raise ValueError("Duplicate JSON key")
+        return d
+    return json.loads(text, object_pairs_hook=unique)
+
+
+class Window(W.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Frame + Mat   /   PyNite")
+        self.resize(1280, 820)
+        self.temp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temp.name)
+        self.proc = QProcess(self)
+        self.proc.finished.connect(self.finished)
+        self.proc.errorOccurred.connect(self.process_error)
+        self.results = {}
+        self.dirty = False
+        self.setStyleSheet("""
+            QWidget {font-size:14px; color:#17344c; background:#f3f6fa}
+            QPushButton,QComboBox {background:white; padding:7px; border:1px solid #cddae5; border-radius:5px}
+            QPushButton:hover {background:#def2f6}
+            QTableWidget {background:white;gridline-color:#dae3ec}
+            QLabel#title {font-size:19px; font-weight:bold}
+            QLabel#stats {background:#133651;color:white;padding:14px;border-radius:6px}
+            QPushButton#run {background:#006e69;color:white;font-weight:bold}
+        """)
+        central = W.QWidget()
+        self.setCentralWidget(central)
+        box = W.QVBoxLayout(central)
+        bar = W.QHBoxLayout()
+        box.addLayout(bar)
+        title = W.QLabel("3D   /   FRAME + MAT")
+        title.setObjectName("title")
+        bar.addWidget(title)
+        bar.addStretch()
+        for text, fn in [("Open", self.open_file), ("Save model", self.save),
+                         ("Preview", self.preview), ("Run analysis", self.run),
+                         ("Export results", self.export)]:
+            button = W.QPushButton(text)
+            button.clicked.connect(fn)
+            bar.addWidget(button)
+            if fn == self.run:
+                button.setObjectName("run")
+        split = W.QSplitter()
+        box.addWidget(split,1)
+        left = W.QWidget()
+        layout = W.QVBoxLayout(left)
+        split.addWidget(left)
+        self.section = W.QComboBox()
+        self.section.addItems(FIELDS)
+        layout.addWidget(self.section)
+        self.hint = W.QLabel()
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
+        self.stack = W.QStackedWidget()
+        layout.addWidget(self.stack)
+        self.tables = {}
+        for key in FIELDS:
+            t = W.QTableWidget(0,2)
+            t.setHorizontalHeaderLabels(["Name","JSON value"])
+            t.horizontalHeader().setStretchLastSection(True)
+            t.setColumnWidth(0,105)
+            t.itemChanged.connect(self.invalidate)
+            self.tables[key] = t
+            self.stack.addWidget(t)
+        self.section.currentIndexChanged.connect(self.stack.setCurrentIndex)
+        self.section.currentTextChanged.connect(lambda k:self.hint.setText(FIELDS[k]))
+        self.hint.setText(FIELDS["mat"])
+        for label,fn in [("+  Add row", self.add_row), ("Remove current row",self.remove_row)]:
+            b = W.QPushButton(label)
+            b.clicked.connect(fn)
+            layout.addWidget(b)
+        right = W.QWidget()
+        split.addWidget(right)
+        split.setSizes([365,850])
+        view = W.QVBoxLayout(right)
+        row = W.QHBoxLayout()
+        view.addLayout(row)
+        self.mode = W.QComboBox()
+        self.mode.addItems(["3D model","Deformed","Pressure · kPa","Settlement · mm"])
+        self.combo = W.QComboBox()
+        self.factor = W.QDoubleSpinBox()
+        self.factor.setRange(1,100000)
+        self.factor.setValue(100)
+        self.factor.setPrefix("Scale × ")
+        for widget in (self.mode,self.combo,self.factor):
+            row.addWidget(widget)
+        self.fig = Figure(layout="constrained")
+        self.canvas = FigureCanvasQTAgg(self.fig)
+        self.canvas.mpl_connect("pick_event",self.pick)
+        view.addWidget(self.canvas,1)
+        view.addWidget(NavigationToolbar2QT(self.canvas,self))
+        self.stats = W.QLabel()
+        self.stats.setObjectName("stats")
+        self.stats.setWordWrap(True)
+        view.addWidget(self.stats)
+        self.mode.currentIndexChanged.connect(self.draw)
+        self.combo.currentIndexChanged.connect(self.draw)
+        self.factor.valueChanged.connect(self.draw)
+        self.load(ROOT/"example.json")
+
+    def invalidate(self):
+        self.dirty = True
+        self.dirty_view = True
+        self.results = {}
+        self.stats.setText("Model changed. Preview or run to update.")
+        self.fig.clear()
+        self.canvas.draw_idle()
+
+    def add_row(self):
+        t = self.stack.currentWidget()
+        t.insertRow(t.rowCount())
+        self.invalidate()
+
+    def remove_row(self):
+        t = self.stack.currentWidget()
+        if t.currentRow() >= 0:
+            t.removeRow(t.currentRow())
+            self.invalidate()
+
+    def read(self):
+        data = {}
+        for k,t in self.tables.items():
+            rows = {}
+            for i in range(t.rowCount()):
+                try:
+                    name = t.item(i,0).text().strip()
+                    if not name or name in rows:
+                        raise ValueError("Missing or duplicate name")
+                    rows[name] = decode(t.item(i,1).text())
+                except Exception as exc:
+                    self.section.setCurrentText(k)
+                    raise ValueError(f"{k} row {i+1}: {exc}") from exc
+            data[k] = rows
+        if not data["combinations"]:
+            raise ValueError("Missing combinations")
+        json.dumps(data,allow_nan=False)
+        return data
+
+    def load(self,path):
+        data = decode(path.read_text(encoding="utf-8-sig"))
+        if set(data)-FIELDS.keys() or not all(isinstance(v,dict) for v in data.values()):
+            raise ValueError("Unknown or malformed model fields")
+        build(data)
+        for k,t in self.tables.items():
+            t.blockSignals(True)
+            rows = data.get(k,{})
+            t.setRowCount(len(rows))
+            for i,(name,value) in enumerate(rows.items()):
+                t.setItem(i,0,W.QTableWidgetItem(name))
+                t.setItem(i,1,W.QTableWidgetItem(json.dumps(value,ensure_ascii=False)))
+            t.blockSignals(False)
+        self.preview()
+        self.dirty = False
+        self.statusBar().showMessage(str(path))
+
+    def discard(self):
+        return not self.dirty or W.QMessageBox.question(self,"Unsaved model","Discard edits?") == W.QMessageBox.Yes
+
+    def open_file(self):
+        path,_ = W.QFileDialog.getOpenFileName(self,"Open model","","JSON (*.json)")
+        if path and self.discard():
+            try:
+                self.load(Path(path))
+            except Exception as exc:
+                self.error(exc)
+
+    def error(self,exc):
+        W.QMessageBox.warning(self,"Frame + Mat",str(exc))
+
+    def write(self,data,name):
+        path,_ = W.QFileDialog.getSaveFileName(self,"Save",name,"JSON (*.json)")
+        if path:
+            Path(path).write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+            return True
+
+    def save(self):
+        try:
+            data = self.read()
+            build(data)
+            if self.write(data,"model.json"):
+                self.dirty = False
+        except Exception as exc:
+            self.error(exc)
+
+    def export(self):
+        try:
+            if not self.results:
+                raise ValueError("Run analysis first")
+            self.write(self.results,"report.json")
+        except Exception as exc:
+            self.error(exc)
+
+    def preview(self):
+        try:
+            data = self.read()
+            model,_,_,_ = build(data)
+            self.model,self.data = model,data
+            self.results = {}
+            self.combo.clear()
+            self.mode.setCurrentIndex(0)
+            self.dirty_view = False
+            self.draw()
+            return True
+        except Exception as exc:
+            self.error(exc)
+            return False
+
+    def run(self):
+        if not self.preview():
+            return
+        self.centralWidget().setEnabled(False)
+        self.stats.setText("Solving all combinations…")
+        (self.folder/"input.json").write_text(json.dumps(self.data),encoding="utf-8")
+        self.proc.setWorkingDirectory(str(self.folder))
+        self.proc.start(sys.executable,[str(ROOT/"analyze.py"),"input.json","-o","output.json"])
+
+    def process_error(self,code):
+        if code == QProcess.FailedToStart:
+            self.centralWidget().setEnabled(True)
+            self.error(self.proc.errorString())
+
+    def finished(self,code,status):
+        self.centralWidget().setEnabled(True)
+        try:
+            if code or status != QProcess.NormalExit:
+                raise ValueError(bytes(self.proc.readAllStandardError()).decode(errors="replace") or "Solver stopped")
+            self.results = decode((self.folder/"output.json").read_text(encoding="utf-8"))
+            self.combo.addItems(list(self.results))
+            self.mode.setCurrentIndex(2)
+            self.draw()
+        except Exception as exc:
+            self.stats.setText("Analysis failed")
+            self.error(exc)
+
+    def closeEvent(self,event):
+        if self.proc.state()!=QProcess.NotRunning or not self.discard():
+            event.ignore()
+        else:
+            self.temp.cleanup()
+
+    def pick(self,event):
+        tag = event.artist.get_gid()
+        if not tag:
+            return
+        field,key = tag
+        self.section.setCurrentText(field)
+        t = self.tables[field]
+        for i in range(t.rowCount()):
+            if t.item(i,0).text()==key:
+                t.selectRow(i)
+                self.statusBar().showMessage(f"{key}  {t.item(i,1).text()}")
+                break
+
+    def draw(self):
+        if getattr(self,"dirty_view",True):
+            return
+        self.fig.clear()
+        case = self.results.get(self.combo.currentText())
+        mode = self.mode.currentIndex()
+        self.factor.setEnabled(mode==1)
+        if case:
+            s = case["summary"]
+            checks = "    ".join(f"{k}  {c['status']}" for k,c in case["foundation"]["checks"].items())
+            self.stats.setText(f"Contact  {s['contact_pct']:.2f}%     Peak  {s['max_kPa']:.3f} kPa     "
+                               f"Settlement  {s['max_settlement_mm']:.3f} mm\n{checks}")
+        else:
+            self.stats.setText("Run analysis for displacement and pressure results.   |   kN · m · Y up")
+        if mode >= 2 and case:
+            ax = self.fig.subplots()
+            points = case["springs"]
+            xs = sorted({p["x"] for p in points})
+            zs = sorted({p["z"] for p in points})
+            field = "pressure_kPa" if mode==2 else "settlement_mm"
+            values = {(p["x"],p["z"]):p[field] for p in points}
+            grid = [[values[x,z] for x in xs] for z in zs]
+            image = ax.pcolormesh(xs,zs,grid,shading="nearest",cmap="viridis" if mode==2 else "coolwarm")
+            self.fig.colorbar(image,ax=ax,label=self.mode.currentText(),shrink=.8)
+            lifted = [p for p in points if p["uplift"]]
+            ax.scatter([p["x"] for p in lifted],[p["z"] for p in lifted],marker="x",color="white")
+            ax.set(xlim=(0,max(xs)),ylim=(0,max(zs)),aspect="equal",xlabel="X (m)",ylabel="Z (m)",
+                   title="Nodal averages   /   White crosses indicate uplift")
+        else:
+            ax = self.fig.add_subplot(projection="3d")
+            scale = self.factor.value() if case and mode==1 else 0
+            disps = {p["node"]:p["displacement"] for p in case["springs"]} if scale else {}
+
+            def position(xyz,delta):
+                return (np.array(xyz)+scale*np.array(delta[:3]))[[0,2,1]]
+
+            def corner(n):
+                return position([n.X,n.Y,n.Z],disps.get(n.name,[0]*3))
+
+            faces,colors = [],[]
+            for q in self.model.quads.values():
+                face = [corner(n) for n in (q.i_node,q.j_node,q.m_node,q.n_node)]
+                faces.append(face)
+                x,z = (q.i_node.X+q.m_node.X)/2, (q.i_node.Z+q.m_node.Z)/2
+                colors.append("#f5c880" if any(a<x<b and c<z<d for a,b,c,d,k in self.data["zones"].values()) else "#bae3e8")
+            ax.add_collection3d(Poly3DCollection(faces,facecolors=colors,edgecolors="#6296a6",linewidths=.65,alpha=.75))
+            pts = {k:position(v,case["nodes"][k] if case else [0]*3) for k,v in self.data["nodes"].items()}
+            for name,(a,b) in self.data["members"].items():
+                if scale:
+                    ax.plot(*np.array([self.data["nodes"][i] for i in (a,b)]).T[[0,2,1]],"--",color="#8593a4")
+                ax.plot(*zip(pts[a],pts[b]),color="#174563",lw=3,picker=4,gid=("members",name))
+            for name,p in pts.items():
+                ax.plot(*p,"o",color="#ed803b",picker=6,gid=("nodes",name))
+                ax.text(*p,"  "+name,fontsize=9)
+            span = np.ptp(np.vstack([np.vstack(faces),list(pts.values())]),axis=0)
+            ax.set_box_aspect(np.maximum(span,span.max()*.15))
+            ax.set(xlabel="X (m)",ylabel="Z (m)",zlabel="Y (m)")
+            ax.view_init(24,-52)
+            ax.set_title("Drag to rotate   /   Middle: pan   /   Right: zoom   /   Click a joint or member")
+        self.canvas.draw_idle()
+
+
+if __name__ == "__main__":
+    app = W.QApplication(sys.argv)
+    window = Window()
+    window.show()
+    sys.exit(app.exec())
