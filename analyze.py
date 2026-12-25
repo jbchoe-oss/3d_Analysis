@@ -23,6 +23,10 @@ def positive(x):
 
 
 def build(data):
+    if set(data) != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
+        raise ValueError("Check model keys against example.json")
+    if set(data["mat"]) != {"X","Z","thickness","mesh","ks","E","nu"} or set(data["frame"]) != {"E","nu","A","Iy","Iz","J"}:
+        raise ValueError("Check mat and frame properties against example.json")
     m = FEModel3D()
     mat, frame = data["mat"], data["frame"]
     for name, prop in [("concrete", mat), ("frame", frame)]:
@@ -44,7 +48,7 @@ def build(data):
         raise ValueError("Missing base or duplicate coordinates")
     xs, zs = zip(*bases)
     m.add_mat_foundation("mat", mesh, X, Z, t, "concrete", ks,
-                         x_control=sorted(set(xs)), y_control=sorted(set(zs)))
+                         x_control=sorted(set(xs) | {X/2}), y_control=sorted(set(zs) | {Z/2}))
     mat_model = m.mats["mat"]
     mat_model.generate()
     soil = list(mat_model.nodes.values())
@@ -56,8 +60,8 @@ def build(data):
         return matches[0]
 
     # Remove only the three in-plane rigid-body modes.
-    m.def_support(joint(0, 0), True, False, True, False, False, False)
-    m.def_support(joint(X, 0), False, False, True, False, False, False)
+    m.def_support(joint(X/2, Z/2), True, False, True, False, False, False)
+    m.def_support(joint(X/2, 0), True, False, False, False, False, False)
     ids = {}
     for key, (x, y, z) in coords.items():
         ids[key] = joint(x, z) if y == 0 else m.add_node("frame_" + key, x, y, z)
@@ -149,7 +153,7 @@ def main():
         args.o.write_text(report, encoding="utf-8")
         for name, case in result.items():
             s = case["summary"]
-            print(f"{name}: Ry={s['reaction_kN']:.3f} kN, contact={s['contact_pct']:.1f}%, "
+            print(f"{name}: Ry={s['reaction_kN']:.3f} kN, contact={s['contact_pct']:.2f}%, "
                   f"uplift={s['uplift_nodes']} nodes, q_max={s['max_kPa']:.3f} kPa")
         print(args.o)
     except Exception as exc:
