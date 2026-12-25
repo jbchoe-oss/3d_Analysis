@@ -2,7 +2,7 @@
 
 Windows에서는 Python 3.12와 py 런처를 설치한 뒤 압축을 풀고 Start_GUI.bat을 실행한다. 최초 패키지 설치에는 인터넷이 필요하다. 다른 환경은 [설치 안내](../README.md)를 참조한다.
 
-1. GUI 상단 **REFERENCE TESTS**에서 예제를 선택하고 **Load & run test**를 누른다. 현재 모델을 교체하므로 수정한 모델은 먼저 저장한다.
+1. GUI 상단 **Reference tests** 탭에서 예제를 선택하고 **Load & run test**를 누른다. 현재 모델을 교체하므로 수정한 모델은 먼저 저장한다.
 2. 완료 후 표에서 Reference(기준값), Computed(해석값), Abs. error(절대오차), Tolerance(허용오차)를 비교한다. 오차가 허용오차 이하이면 PASS다. 각 예제에서 6/6을 기대한다.
 3. 아래 권장 화면을 선택해 그림을 비교한다. 모델을 바꾸면 판정표가 사라진다. 수정 모델은 별도 폴더에 저장한다. 원본을 재검증하려면 다시 Load & run test를 누른다.
 

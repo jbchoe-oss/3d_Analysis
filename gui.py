@@ -12,6 +12,7 @@ from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 import reference
+import workspace_ui as ui
 from PySide6.QtGui import QColor
 from analyze import build
 from capacity import surface, section, properties
@@ -57,34 +58,11 @@ class Window(W.QMainWindow):
         self.proc.errorOccurred.connect(self.process_error)
         self.results = {}
         self.dirty = False
-        self.setStyleSheet("""
-            QWidget {font-size:14px; color:#17344c; background:#f3f6fa}
-            QPushButton,QComboBox {background:white; padding:7px; border:1px solid #cddae5; border-radius:5px}
-            QPushButton:hover {background:#def2f6}
-            QTableWidget {background:white;gridline-color:#dae3ec}
-            QLabel#title {font-size:19px; font-weight:bold}
-            QLabel#stats {background:#133651;color:white;padding:14px;border-radius:6px}
-            QPushButton#run {background:#006e69;color:white;font-weight:bold}
-        """)
+        self.setStyleSheet(ui.STYLE)
         central = W.QWidget()
         self.setCentralWidget(central)
         box = W.QVBoxLayout(central)
-        bar = W.QHBoxLayout()
-        box.addLayout(bar)
-        title = W.QLabel("3D   /   FRAME + MAT")
-        title.setObjectName("title")
-        bar.addWidget(title)
-        bar.addStretch()
-        for text, fn in [("Open", self.open_file), ("Save model", self.save),
-                         ("Preview", self.preview), ("Run analysis", self.run),
-                         ("Export results", self.export)]:
-            button = W.QPushButton(text)
-            button.clicked.connect(fn)
-            bar.addWidget(button)
-            if fn == self.run:
-                button.setObjectName("run")
         refbar = W.QHBoxLayout()
-        box.addLayout(refbar)
         refbar.addWidget(W.QLabel("REFERENCE TESTS"))
         self.references = W.QComboBox()
         self.references.addItems(list(reference.CASES.values()))
@@ -95,17 +73,15 @@ class Window(W.QMainWindow):
         self.verdict = W.QLabel("Choose a benchmark to compare against theory")
         refbar.addWidget(self.verdict,1)
         self.reference_key = None
-        tools = W.QHBoxLayout()
-        box.addLayout(tools)
-        for kind in ("Footprint","Materials","Section","Loads","Supports","RC column"):
-            btn = W.QPushButton(kind)
-            btn.clicked.connect(lambda checked=False,k=kind:self.properties(k))
-            tools.addWidget(btn)
+        ui.ribbon(self,box,refbar)
         split = W.QSplitter()
         box.addWidget(split,1)
         left = W.QWidget()
         layout = W.QVBoxLayout(left)
-        split.addWidget(left)
+        layout.setContentsMargins(4,3,4,3)
+        caption = W.QLabel("Properties")
+        caption.setObjectName("pane")
+        layout.addWidget(caption)
         self.section = W.QComboBox()
         self.section.addItems(FIELDS)
         layout.addWidget(self.section)
@@ -120,6 +96,7 @@ class Window(W.QMainWindow):
             t.setHorizontalHeaderLabels(["Name","JSON value"])
             t.horizontalHeader().setStretchLastSection(True)
             t.setColumnWidth(0,105)
+            t.setAlternatingRowColors(True)
             t.itemChanged.connect(self.invalidate)
             self.tables[key] = t
             self.stack.addWidget(t)
@@ -132,8 +109,9 @@ class Window(W.QMainWindow):
             layout.addWidget(b)
         right = W.QWidget()
         split.addWidget(right)
-        split.setSizes([365,850])
+        split.addWidget(left)
         view = W.QVBoxLayout(right)
+        view.setContentsMargins(3,3,3,3)
         row = W.QHBoxLayout()
         view.addLayout(row)
         self.mode = W.QComboBox()
@@ -164,6 +142,8 @@ class Window(W.QMainWindow):
         self.stats.setObjectName("stats")
         self.stats.setWordWrap(True)
         view.addWidget(self.stats)
+        self.summary = ui.Summary(self.combo)
+        view.addWidget(self.summary)
         self.checks = W.QTableWidget(0,6)
         self.checks.setHorizontalHeaderLabels(["Check","Reference","Computed","Abs. error","Tolerance","Status"])
         self.checks.setEditTriggers(W.QAbstractItemView.NoEditTriggers)
@@ -174,6 +154,11 @@ class Window(W.QMainWindow):
         self.checks.setFixedHeight(187)
         self.checks.hide()
         view.addWidget(self.checks)
+        split.insertWidget(0,ui.explorer(self))
+        split.setSizes([190,790,300])
+        split.setStretchFactor(1,1)
+        self.combo.setPlaceholderText("Load combination")
+        self.statusBar().addPermanentWidget(W.QLabel("kN    |    m    |    Y up     "))
         self.mode.currentIndexChanged.connect(self.draw)
         self.combo.currentIndexChanged.connect(self.draw)
         self.factor.valueChanged.connect(self.draw)
@@ -237,6 +222,7 @@ class Window(W.QMainWindow):
         self.clear_checks()
         self.dirty = True
         self.dirty_view = True
+        self.summary.hide()
         self.results = {}
         self.stats.setText("Model changed. Preview or run to update.")
         self.fig.clear()
@@ -336,6 +322,7 @@ class Window(W.QMainWindow):
         try:
             data = self.read()
             model,_,_,_ = build(data)
+            self.summary.hide()
             self.checks.hide()
             if self.reference_key:
                 self.verdict.setText("Ready to run")
@@ -344,6 +331,7 @@ class Window(W.QMainWindow):
             self.member.clear()
             self.member.addItems(list(data["members"]))
             self.model,self.data = model,data
+            self.setWindowTitle(f"Frame + Mat    /    {len(data['nodes'])} joints    {len(model.members)} members    {len(model.quads)} plates")
             self.results = {}
             self.combo.clear()
             self.mode.setCurrentIndex(0)
@@ -376,6 +364,9 @@ class Window(W.QMainWindow):
             if code or status != QProcess.NormalExit:
                 raise ValueError(bytes(self.proc.readAllStandardError()).decode(errors="replace") or "Solver stopped")
             self.results = decode((self.folder/"output.json").read_text(encoding="utf-8"))
+            if not self.reference_key:
+                self.summary.update_cases(self.results)
+                self.ribbon.setCurrentIndex(2)
             self.combo.addItems(list(self.results))
             self.mode.setCurrentIndex(2)
             self.draw()
@@ -397,6 +388,8 @@ class Window(W.QMainWindow):
             return
         field,key = tag
         self.section.setCurrentText(field)
+        if field=="members":
+            self.member.setCurrentText(key)
         t = self.tables[field]
         for i in range(t.rowCount()):
             if t.item(i,0).text()==key:
@@ -420,6 +413,10 @@ class Window(W.QMainWindow):
             self.stats.setText("Run analysis for displacement and pressure results.   |   kN · m · Y up")
         field = self.detail.currentText()
         name = self.member.currentText()
+        if not case and mode not in (0,7,8):
+            self.fig.text(.5,.5,"Run analysis (F5) to display results",ha="center")
+            self.canvas.draw_idle()
+            return
         if mode==7:
             if not self.data["column"]:
                 self.stats.setText("Define a section in RC column first.")
