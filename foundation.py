@@ -1,4 +1,5 @@
 """Foundation postprocessing. Settlements are positive downward, in mm."""
+from mesh import weights
 from itertools import combinations
 from math import hypot, isfinite
 
@@ -23,13 +24,13 @@ def areas(plates, springs):
         d = [p["settlement_mm"] if abs(p["settlement_mm"]) > 1e-7 else 0.
              for p in points]
         center = sum(d)/4
-        # Four equal-area triangles avoid bias from a fixed diagonal.
+        # Four triangles avoid bias from a fixed diagonal.
         x, z = ([p[k] for p in points] for k in ("x", "z"))
-        quarter = (max(x)-min(x))*(max(z)-min(z))/4
+        areas_i,_ = weights(x,z)
         for i in range(4):
             tri = (center, d[i-1], d[i])
-            contact += quarter*fraction(tri)
-            uplift += quarter*fraction([-v for v in tri])
+            contact += areas_i[i]*fraction(tri)
+            uplift += areas_i[i]*fraction([-v for v in tri])
     return contact, uplift
 
 

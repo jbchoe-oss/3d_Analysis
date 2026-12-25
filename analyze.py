@@ -1,4 +1,6 @@
 """3D frame and compression-only mat analysis. Units: kN, m, rad."""
+import mesh as mesher
+from frame import restraints, stations, member_load
 from foundation import areas, evaluate
 import argparse
 import json
@@ -24,7 +26,7 @@ def positive(x):
 
 
 def build(data):
-    if set(data) - {"limits","zones"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
+    if set(data) - {"limits","zones","supports","settings","column","shape","member_loads"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
         raise ValueError("Check model keys against example.json")
     if set(data["mat"]) != {"X","Z","thickness","mesh","ks","E","nu"} or set(data["frame"]) != {"E","nu","A","Iy","Iz","J"}:
         raise ValueError("Check mat and frame properties against example.json")
@@ -60,11 +62,16 @@ def build(data):
         zones.append((a,b,c,d,k))
         xs.update((a,b))
         zs.update((c,d))
-    m.add_mat_foundation("mat", mesh, X, Z, t, "concrete", ks,
-                         x_control=sorted(set(xs) | {X/2}), y_control=sorted(set(zs) | {Z/2}))
-    mat_model = m.mats["mat"]
-    mat_model.generate()
-    soil = list(mat_model.nodes.values())
+    polygon = mesher.outline(mat,data.get("shape",{}))
+    if data.get("shape",{}).get("type","rectangle")=="rectangle":
+        m.add_mat_foundation("mat", mesh, X, Z, t, "concrete", ks,
+                             x_control=sorted(set(xs) | {X/2}), y_control=sorted(set(zs) | {Z/2}))
+        mat_model = m.mats["mat"]
+        mat_model.generate()
+        soil = list(mat_model.nodes.values())
+
+    else:
+        soil = mesher.generate(m,polygon,mat,xs,zs)
 
     def joint(x, z):
         matches = [n.name for n in soil if abs(n.X-x) < 1e-8 and abs(n.Z-z) < 1e-8]
@@ -72,33 +79,44 @@ def build(data):
             raise ValueError(f"Ambiguous or missing mat node at {x}, {z}")
         return matches[0]
 
-    # Remove only the three in-plane rigid-body modes.
-    m.def_support(joint(X/2, Z/2), True, False, True, False, False, False)
-    m.def_support(joint(X/2, 0), True, False, False, False, False, False)
     ids = {}
     for key, (x, y, z) in coords.items():
         ids[key] = joint(x, z) if y == 0 else m.add_node("frame_" + key, x, y, z)
+    def nearest(x,z):
+        return min(soil,key=lambda n:(n.X-x)**2+(n.Z-z)**2).name
+    restraints(m,data,ids,nearest)
+    column = data.get("column",{})
+    targets = column.get("targets",[])
+    if column:
+        from capacity import section,properties
+        if not isinstance(targets,list) or set(targets)-data["members"].keys():
+            raise ValueError("Invalid column member names")
+        poly,_ = section(column)
+        area,iy,iz,angle = properties(poly)
+        m.add_section("column",area,iy,iz,frame["J"])
     edges = set()
     for name, (a, b) in data["members"].items():
         edge = frozenset((a, b))
         if a == b or edge in edges:
             raise ValueError("Zero length or duplicate member")
         edges.add(edge)
-        m.add_member(name, ids[a], ids[b], "frame", "section")
+        if name in targets:
+            m.add_member(name,ids[a],ids[b],"frame","column",rotation=angle)
+        else:
+            m.add_member(name, ids[a], ids[b], "frame", "section")
     if not edges or set.union(set(), *edges) != set(ids):
         raise ValueError("Unused frame node or empty frame")
-    area = sum(n.spring_DY[0] / ks for n in soil)
-    if not math.isclose(area, X*Z, rel_tol=1e-8):
-        raise ValueError("Tributary area mismatch")
     # Sum the contributions on each side of a material boundary separately.
     parts = {n.name: [] for n in soil}
     for q in m.quads.values():
         corners = (q.i_node,q.j_node,q.m_node,q.n_node)
-        x, z = (q.i_node.X+q.m_node.X)/2, (q.i_node.Z+q.m_node.Z)/2
+        x,z = sum(n.X for n in corners)/4,sum(n.Z for n in corners)/4
         modulus = next((k for a,b,c,d,k in zones if a<x<b and c<z<d), ks)
-        quarter = abs((q.m_node.X-q.i_node.X)*(q.m_node.Z-q.i_node.Z))/4
-        for n in corners:
-            parts[n.name].append((quarter,modulus))
+        _, weights = mesher.weights([n.X for n in corners],[n.Z for n in corners])
+        for n,a in zip(corners,weights):
+            parts[n.name].append((a,modulus))
+    if not math.isclose(sum(a for items in parts.values() for a,_ in items),polygon.area,rel_tol=1e-8):
+        raise ValueError("Tributary area mismatch")
     for n in soil:
         stiffness = sum(a*k for a,k in parts[n.name])
         m.def_support_spring(n.name,"DY",stiffness,"-")
@@ -118,7 +136,12 @@ def solve(data, combo):
         scale[:] += abs(v)
 
     for case, factor in data["combinations"][combo].items():
-        for key, dof, load in data["loads"][case]:
+        number(factor)
+        if case not in data["loads"] and case not in data.get("member_loads",{}):
+            raise ValueError("Unknown load case "+case)
+        for item in data.get("member_loads",{}).get(case,[]):
+            member_load(m,item,factor,data.get("settings",{}).get("plane","3D"),accumulate)
+        for key, dof, load in data["loads"].get(case,[]):
             value = number(load) * number(factor)
             m.add_node_load(ids[key], dof, value, case="combined")
             accumulate(m.nodes[ids[key]], np.eye(6)[DOFS.index(dof)] * value)
@@ -126,15 +149,23 @@ def solve(data, combo):
         raise ValueError("Compression-only mat requires net downward loading")
     m.add_load_combo("result", {"combined": 1})
     m.analyze(max_iter=100)
+    reactions = {}
+    for n in m.nodes.values():
+        vector = [getattr(n,"Rxn"+d)["result"] for d in DOFS]
+        accumulate(n,vector)
+        if any(getattr(n,"support_"+d) for d in ("DX","DY","DZ","RX","RY","RZ")):
+            reactions[n.name] = dict(xyz=[n.X,n.Y,n.Z], total=vector)
     springs = []
     for n in soil:
         k = n.spring_DY[0]
         area = sum(a for a,_ in parts[n.name])
         s = -n.DY["result"]
         r = [getattr(n, "Rxn"+d)["result"] for d in DOFS]
+        if n.support_DY:
+            r[1] = 0.
         if not math.isclose(r[1], k*max(0, s), rel_tol=1e-6, abs_tol=1e-7):
             raise ValueError("Inconsistent spring reaction")
-        accumulate(n, r)
+
         springs.append(dict(node=n.name, x=n.X, z=n.Z, area_m2=area,
                             settlement_mm=s*1000, pressure_kPa=max(0, r[1])/area,
                             peak_kPa=max(ks*max(s,0) for _,ks in parts[n.name]),
@@ -168,7 +199,8 @@ def solve(data, combo):
                    uplift_m2=uplift, uplift_pct=100*uplift/area,
                    mean_contact_kPa=summary["reaction_kN"]/contact)
     return dict(summary=summary, foundation=evaluate(data, combo, nodes, summary), residual=residual.tolist(), springs=springs,
-                nodes=nodes, members=members, plates=plates)
+                nodes=nodes, members=members, plates=plates, restraints=reactions,
+                node_ids=ids, stations={k:stations(v) for k,v in m.members.items()})
 
 
 def main():

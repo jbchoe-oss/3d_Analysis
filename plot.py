@@ -15,9 +15,11 @@ def render(report, output):
         points = case["springs"]
         xs = sorted({p["x"] for p in points})
         zs = sorted({p["z"] for p in points})
-        pressure = {(p["x"],p["z"]):p["pressure_kPa"] for p in points}
-        grid = [[pressure[x,z] for x in xs] for z in zs]
-        mesh = ax.pcolormesh(xs, zs, grid, shading="nearest", cmap="viridis", norm=norm)
+        ids = {p["node"]:i for i,p in enumerate(points)}
+        triangles = [[ids[q["nodes"][i]] for i in face] for q in case["plates"].values()
+                     for face in ((0,1,2),(0,2,3))]
+        mesh = ax.tripcolor([p["x"] for p in points],[p["z"] for p in points],triangles,
+                            [p["pressure_kPa"] for p in points],shading="gouraud",cmap="viridis",norm=norm)
         lifted = [p for p in points if p["uplift"]]
         ax.scatter([p["x"] for p in lifted], [p["z"] for p in lifted],
                    marker="x", color="white", s=16)

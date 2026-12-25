@@ -1,0 +1,84 @@
+"""Clip a control grid to a simple XZ footprint and form conforming quads."""
+import math
+import numpy as np
+import shapely as sh
+
+
+def outline(mat, shape):
+    x,z = mat["X"],mat["Z"]
+    kind = shape.get("type","rectangle")
+    if set(shape)-{"type","vertices"}:
+        raise ValueError("Unknown footprint option")
+    if kind=="rectangle":
+        return sh.box(0,0,x,z)
+    if kind=="circle":
+        if x!=z:
+            raise ValueError("Circle requires X = Z (diameter)")
+        sides = 4*max(8,math.ceil(math.pi*x/(4*mat["mesh"])))
+        pts = [(x/2*(1+math.cos(a)),z/2*(1+math.sin(a)))
+               for a in np.linspace(0,2*math.pi,sides,endpoint=False)]
+    elif kind=="octagon":
+        a = 1/(2+math.sqrt(2))
+        pts = [(x*i,z*j) for i,j in [(a,0),(1-a,0),(1,a),(1,1-a),(1-a,1),(a,1),(0,1-a),(0,a)]]
+    elif kind=="polygon":
+        pts = shape["vertices"]
+        if any(not(0<=i<=x and 0<=j<=z) for i,j in pts):
+            raise ValueError("Vertices must be within X and Z")
+    else:
+        raise ValueError("Invalid footprint type")
+    poly = sh.Polygon(np.round(pts,10))
+    if not poly.is_valid or poly.area<=0:
+        raise ValueError("Invalid or crossing footprint")
+    return poly
+
+
+def axis(values,size):
+    limits = sorted(values)
+    for a,b in zip(limits,limits[1:]):
+        yield from np.linspace(a,b,math.ceil((b-a)/(2*size)),endpoint=False)
+    yield limits[-1]
+
+
+def generate(m,poly,mat,xs,zs):
+    size = mat["mesh"]
+    x,z = mat["X"],mat["Z"]
+    xx = list(axis(xs|{0,x,x/2},size))
+    zz = list(axis(zs|{0,z,z/2},size))
+    ids = {}
+
+    def node(pt):
+        key = tuple(np.round(pt,10))
+        if key not in ids:
+            ids[key] = m.add_node(f"N{len(ids)+1}",float(key[0]),0,float(key[1]))
+        return ids[key]
+
+    for a,b in zip(xx,xx[1:]):
+        for c,d in zip(zz,zz[1:]):
+            cut = poly.intersection(sh.box(a,c,b,d))
+            for part in sh.get_parts(cut):
+                if part.area<=1e-14:
+                    continue
+                pieces = ([part] if len(part.exterior.coords)==5 and part.equals(part.convex_hull)
+                          else sh.get_parts(sh.constrained_delaunay_triangles(part)))
+                for piece in pieces:
+                    v = np.array(sh.orient_polygons(piece).exterior.coords[:-1])
+                    center = v.mean(axis=0)
+                    for i,p in enumerate(v):
+                        quad = np.array([p,(p+v[(i+1)%len(v)])/2,center,(p+v[i-1])/2])
+                        # Prefer the edge most nearly aligned with global X.
+                        edge = np.roll(quad,-1,axis=0)-quad
+                        j = np.argmax(edge[:,0]/np.linalg.norm(edge,axis=1))
+                        names = [node(pt) for pt in np.roll(quad,-j,axis=0)]
+                        if len(set(names))!=4:
+                            raise ValueError("Degenerate mesh. Adjust footprint or mesh spacing.")
+                        m.add_quad(f"Q{len(m.quads)+1}",*names,mat["thickness"],"concrete")
+    return list(m.nodes.values())
+
+
+def weights(x,z):
+    """Areas of center-edge triangles and corner control volumes."""
+    cx,cz = sum(x)/4,sum(z)/4
+    tri = [((x[i-1]-cx)*(z[i]-cz)-(x[i]-cx)*(z[i-1]-cz))/2 for i in range(4)]
+    if min(tri)<=0:
+        raise ValueError("Invalid quadrilateral")
+    return tri,[(tri[i]+tri[(i+1)%4])/2 for i in range(4)]

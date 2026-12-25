@@ -12,13 +12,21 @@ from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 from analyze import build
+from capacity import surface, section, properties
+from dialogs import edit
+from views import FORCES,PLATES,PM,member_plot,plate_plot,interaction
 
 ROOT = Path(__file__).resolve().parent
 FIELDS = {
+    "shape": "Use Footprint to set size and boundary",
+    "settings": "Plane and automatic restraints",
+    "supports": "Restrained DOFs at frame nodes",
+    "column": "RC section for nominal interaction only",
     "mat": "Dimensions in m  /  E in kPa  /  ks in kN/m³",
     "frame": "E in kPa  /  A in m²  /  Iy, Iz, J in m⁴",
     "nodes": "Node : [X, Y, Z] in m. Y is up.",
     "members": "Member : [start node, end node]",
+    "member_loads": "Use Loads for point or uniform line loads",
     "loads": "Case : [[node, FX/FY/FZ/MX/MY/MZ, value], ...]",
     "combinations": "Combination : {case: factor, ...}",
     "zones": "Zone : [xmin, xmax, zmin, zmax, ks]",
@@ -73,6 +81,12 @@ class Window(W.QMainWindow):
             bar.addWidget(button)
             if fn == self.run:
                 button.setObjectName("run")
+        tools = W.QHBoxLayout()
+        box.addLayout(tools)
+        for kind in ("Footprint","Materials","Section","Loads","Supports","RC column"):
+            btn = W.QPushButton(kind)
+            btn.clicked.connect(lambda checked=False,k=kind:self.properties(k))
+            tools.addWidget(btn)
         split = W.QSplitter()
         box.addWidget(split,1)
         left = W.QWidget()
@@ -97,7 +111,7 @@ class Window(W.QMainWindow):
             self.stack.addWidget(t)
         self.section.currentIndexChanged.connect(self.stack.setCurrentIndex)
         self.section.currentTextChanged.connect(lambda k:self.hint.setText(FIELDS[k]))
-        self.hint.setText(FIELDS["mat"])
+        self.section.setCurrentText("mat")
         for label,fn in [("+  Add row", self.add_row), ("Remove current row",self.remove_row)]:
             b = W.QPushButton(label)
             b.clicked.connect(fn)
@@ -110,6 +124,9 @@ class Window(W.QMainWindow):
         view.addLayout(row)
         self.mode = W.QComboBox()
         self.mode.addItems(["3D model","Deformed","Pressure · kPa","Settlement · mm"])
+        self.mode.addItems(["Member forces","Plate plan","Plate 3D","RC interaction","Frame elevation"])
+        self.detail = W.QComboBox()
+        self.member = W.QComboBox()
         self.combo = W.QComboBox()
         self.factor = W.QDoubleSpinBox()
         self.factor.setRange(1,100000)
@@ -117,6 +134,13 @@ class Window(W.QMainWindow):
         self.factor.setPrefix("Scale × ")
         for widget in (self.mode,self.combo,self.factor):
             row.addWidget(widget)
+        select = W.QHBoxLayout()
+        view.addLayout(select)
+        for w in (self.member,self.detail):
+            select.addWidget(w)
+            w.currentIndexChanged.connect(self.draw)
+        self.mode.currentIndexChanged.connect(self.options)
+        self.options()
         self.fig = Figure(layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.fig)
         self.canvas.mpl_connect("pick_event",self.pick)
@@ -130,6 +154,27 @@ class Window(W.QMainWindow):
         self.combo.currentIndexChanged.connect(self.draw)
         self.factor.valueChanged.connect(self.draw)
         self.load(ROOT/"example.json")
+
+    def properties(self,kind):
+        try:
+            model = self.read()
+            if edit(self,model,kind):
+                build(model)
+                self.fill(model)
+                self.dirty = True
+                self.section.setCurrentText({"Footprint":"mat","Materials":"frame","Section":"frame",
+                                             "Loads":"member_loads","Supports":"supports","RC column":"column"}[kind])
+        except Exception as exc:
+            self.error(exc)
+
+    def options(self):
+        mode = self.mode.currentIndex()
+        self.member.setVisible(mode in (4,7))
+        self.detail.setVisible(mode>=4)
+        self.detail.blockSignals(True)
+        self.detail.clear()
+        self.detail.addItems({4:FORCES,5:PLATES,6:PLATES,7:PM,8:["XY","ZY","XZ"]}.get(mode,[]))
+        self.detail.blockSignals(False)
 
     def invalidate(self):
         self.dirty = True
@@ -174,6 +219,11 @@ class Window(W.QMainWindow):
         if set(data)-FIELDS.keys() or not all(isinstance(v,dict) for v in data.values()):
             raise ValueError("Unknown or malformed model fields")
         build(data)
+        self.fill(data)
+        self.dirty = False
+        self.statusBar().showMessage(str(path))
+
+    def fill(self,data):
         for k,t in self.tables.items():
             t.blockSignals(True)
             rows = data.get(k,{})
@@ -183,8 +233,6 @@ class Window(W.QMainWindow):
                 t.setItem(i,1,W.QTableWidgetItem(json.dumps(value,ensure_ascii=False)))
             t.blockSignals(False)
         self.preview()
-        self.dirty = False
-        self.statusBar().showMessage(str(path))
 
     def discard(self):
         return not self.dirty or W.QMessageBox.question(self,"Unsaved model","Discard edits?") == W.QMessageBox.Yes
@@ -227,6 +275,10 @@ class Window(W.QMainWindow):
         try:
             data = self.read()
             model,_,_,_ = build(data)
+            self.dirty_view = True
+            self.grid = None
+            self.member.clear()
+            self.member.addItems(list(data["members"]))
             self.model,self.data = model,data
             self.results = {}
             self.combo.clear()
@@ -290,7 +342,7 @@ class Window(W.QMainWindow):
         self.fig.clear()
         case = self.results.get(self.combo.currentText())
         mode = self.mode.currentIndex()
-        self.factor.setEnabled(mode==1)
+        self.factor.setEnabled(mode in (1,8))
         if case:
             s = case["summary"]
             checks = "    ".join(f"{k}  {c['status']}" for k,c in case["foundation"]["checks"].items())
@@ -298,20 +350,56 @@ class Window(W.QMainWindow):
                                f"Settlement  {s['max_settlement_mm']:.3f} mm\n{checks}")
         else:
             self.stats.setText("Run analysis for displacement and pressure results.   |   kN · m · Y up")
-        if mode >= 2 and case:
+        field = self.detail.currentText()
+        name = self.member.currentText()
+        if mode==7:
+            if not self.data["column"]:
+                self.stats.setText("Define a section in RC column first.")
+            else:
+                try:
+                    if self.grid is None:
+                        self.grid = surface(self.data["column"])
+                    spec = self.data["column"]
+                    poly,bars = section(spec)
+                    forces = None
+                    if case and name in spec.get("targets",[]):
+                        forces = np.array(case["stations"][name])
+                        angle = np.radians(properties(poly)[3])
+                        c,s = np.cos(angle),np.sin(angle)
+                        forces[:,4:6] = forces[:,4:6] @ np.array([[c,s],[-s,c]])
+                    if field=="Section":
+                        ax = self.fig.subplots()
+                        ax.fill(*poly.exterior.xy,color="#c2d7df",edgecolor="#174563")
+                        from matplotlib.patches import Circle
+                        for pt in bars:
+                            ax.add_patch(Circle(pt,spec["diameter"]/2,color="#174563"))
+                        ax.set(aspect="equal",xlabel="y (mm)",ylabel="z (mm)",
+                               title=f"Gross area {poly.area:.1f} mm²   /   {len(bars)} bars")
+                    else:
+                        interaction(self.fig,self.grid,field,forces)
+                    self.stats.setText("Red: assigned member demands (2D projections). No design check. "
+                                       "Use targets to assign gross stiffness.")
+                except Exception as exc:
+                    self.stats.setText(str(exc))
+        elif mode==8:
             ax = self.fig.subplots()
-            points = case["springs"]
-            xs = sorted({p["x"] for p in points})
-            zs = sorted({p["z"] for p in points})
-            field = "pressure_kPa" if mode==2 else "settlement_mm"
-            values = {(p["x"],p["z"]):p[field] for p in points}
-            grid = [[values[x,z] for x in xs] for z in zs]
-            image = ax.pcolormesh(xs,zs,grid,shading="nearest",cmap="viridis" if mode==2 else "coolwarm")
-            self.fig.colorbar(image,ax=ax,label=self.mode.currentText(),shrink=.8)
-            lifted = [p for p in points if p["uplift"]]
-            ax.scatter([p["x"] for p in lifted],[p["z"] for p in lifted],marker="x",color="white")
-            ax.set(xlim=(0,max(xs)),ylim=(0,max(zs)),aspect="equal",xlabel="X (m)",ylabel="Z (m)",
-                   title="Nodal averages   /   White crosses indicate uplift")
+            i,j = ["XYZ".index(k) for k in field]
+            for a,b in self.data["members"].values():
+                pts = np.array([self.data["nodes"][k] for k in (a,b)],dtype=float)
+                ax.plot(*pts[:,[i,j]].T,"o-",color="#174563")
+                if case:
+                    pts += self.factor.value()*np.array([case["nodes"][k][:3] for k in (a,b)])
+                    ax.plot(*pts[:,[i,j]].T,"--",color="#d8651d")
+            for q in self.model.quads.values():
+                v = [[n.X,0,n.Z] for n in (q.i_node,q.j_node,q.m_node,q.n_node,q.i_node)]
+                ax.plot(*np.array(v)[:,[i,j]].T,color="#409e9b",lw=.7)
+            ax.set(aspect="equal",xlabel=field[0]+" (m)",ylabel=field[1]+" (m)")
+        elif mode==4 and case:
+            member_plot(self.fig,case,name,field)
+        elif mode in (2,3,5,6) and case:
+            if mode==3:
+                field="Settlement"
+            plate_plot(self.fig,case,"Pressure" if mode==2 else field,mode==6)
         else:
             ax = self.fig.add_subplot(projection="3d")
             scale = self.factor.value() if case and mode==1 else 0
@@ -327,7 +415,7 @@ class Window(W.QMainWindow):
             for q in self.model.quads.values():
                 face = [corner(n) for n in (q.i_node,q.j_node,q.m_node,q.n_node)]
                 faces.append(face)
-                x,z = (q.i_node.X+q.m_node.X)/2, (q.i_node.Z+q.m_node.Z)/2
+                x,z = np.mean([(n.X,n.Z) for n in (q.i_node,q.j_node,q.m_node,q.n_node)],axis=0)
                 colors.append("#f5c880" if any(a<x<b and c<z<d for a,b,c,d,k in self.data["zones"].values()) else "#bae3e8")
             ax.add_collection3d(Poly3DCollection(faces,facecolors=colors,edgecolors="#6296a6",linewidths=.65,alpha=.75))
             pts = {k:position(v,case["nodes"][k] if case else [0]*3) for k,v in self.data["nodes"].items()}

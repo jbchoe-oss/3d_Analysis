@@ -1,1 +1,2 @@
 PyNiteFEA==3.4.0
+shapely==2.1.2
