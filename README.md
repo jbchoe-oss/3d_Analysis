@@ -118,3 +118,13 @@ Python 3.12 가상환경을 만든 뒤 아래 명령으로 설치하고 실행�
 - 일반 해석 후 **Postprocessing**이 열린다. 하단 결과표에서 조합을 클릭하면 그래프가 바뀐다. Soil Ry는 지반 반력 합계, Max S는 최대 침하량, Bearing은 지내력 판정이다.
 - **Reference tests** 탭에서는 예제를 선택한 뒤 Load & run test를 누른다. 일반 조합표 대신 기준값 비교표가 표시된다.
 - 개발자는 python check_workspace.py로 작업 트리, F5 해석, 조합 선택과 결과 초기화를 확인할 수 있다.
+
+### 축과 하중 방향 확인하기
+
+1. Windows에서 Start_GUI.bat을 실행하고 axes_demo.json을 연다.
+2. Analysis → Show loads에서 Demo를 선택한다. C1의 하향 집중하중 8 kN, C2의 +X 수평력 5 kN, C3의 +Z 모멘트 8 kN·m, B3의 하향 등분포하중 8 kN/m를 확인한다.
+3. Local을 선택하고 All members를 켜면 B1 중앙의 국부 −y 하중과 BETA 30° 회전을 확인할 수 있다. 전역축은 +Y가 위쪽이며 부재 x는 시작점에서 끝점 방향이다. BETA는 부재 x축 주위의 추가 회전각(도)이다.
+4. Joint ID는 골조 절점, Node ID는 기초 메시 절점, Plate ID는 판 번호를 표시한다. Plate xyz는 선택한 판, All plate axes는 모든 판의 국부축을 표시한다. 판의 x는 i→j, z는 (i→j) × (i→n) 방향이다.
+5. F5로 해석한다. Service 조합의 연직 지반반력 합계는 100 + 8 + 8 × 2 = 124 kN이다. Beta 조합은 100 + 5 × cos(30°) ≈ 104.330 kN이다. 이 예제에는 허용값을 지정하지 않았다.
+
+JSON에서 FX, FY, FZ와 MX, MY, MZ는 전역 방향이다. 부재 하중의 Fx, Fy, Fz와 Mx, My, Mz는 국부 방향이다. 새 하중조건은 combinations에 계수를 지정해야 해당 조합의 해석에 반영된다. 해석기는 PyNite이며 STAAD.Pro와의 수치 및 부호 일치 여부는 별도 검증이 필요하다.

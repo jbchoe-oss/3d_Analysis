@@ -26,7 +26,7 @@ def positive(x):
 
 
 def build(data):
-    if set(data) - {"limits","zones","supports","settings","column","shape","member_loads"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
+    if set(data) - {"limits","zones","supports","settings","column","shape","member_loads","beta"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
         raise ValueError("Check model keys against example.json")
     if set(data["mat"]) != {"X","Z","thickness","mesh","ks","E","nu"} or set(data["frame"]) != {"E","nu","A","Iy","Iz","J"}:
         raise ValueError("Check mat and frame properties against example.json")
@@ -94,16 +94,20 @@ def build(data):
         poly,_ = section(column)
         area,iy,iz,angle = properties(poly)
         m.add_section("column",area,iy,iz,frame["J"])
+    beta=data.get("beta",{})
+    if not isinstance(beta,dict) or beta.keys()-data["members"].keys():
+        raise ValueError("BETA must map existing members to degrees")
     edges = set()
     for name, (a, b) in data["members"].items():
         edge = frozenset((a, b))
         if a == b or edge in edges:
             raise ValueError("Zero length or duplicate member")
         edges.add(edge)
+        roll = number(beta.get(name,0))
         if name in targets:
-            m.add_member(name,ids[a],ids[b],"frame","column",rotation=angle)
+            m.add_member(name,ids[a],ids[b],"frame","column",rotation=angle+roll)
         else:
-            m.add_member(name, ids[a], ids[b], "frame", "section")
+            m.add_member(name, ids[a], ids[b], "frame", "section",rotation=roll)
     if not edges or set.union(set(), *edges) != set(ids):
         raise ValueError("Unused frame node or empty frame")
     # Sum the contributions on each side of a material boundary separately.
@@ -200,7 +204,9 @@ def solve(data, combo):
                    uplift_m2=uplift, uplift_pct=100*uplift/area,
                    mean_contact_kPa=summary["reaction_kN"]/contact if contact else None,
                    fixed_vertical_kN=sum(n.RxnFY["result"] for n in m.nodes.values() if n.support_DY))
-    return dict(summary=summary, foundation=evaluate(data, combo, nodes, summary), residual=residual.tolist(), springs=springs,
+    axes = {"members":{k:v.T()[:3,:3].tolist() for k,v in m.members.items()},
+            "plates":{k:v.T()[:3,:3].tolist() for k,v in m.quads.items()}}
+    return dict(axes=axes,summary=summary, foundation=evaluate(data, combo, nodes, summary), residual=residual.tolist(), springs=springs,
                 nodes=nodes, members=members, plates=plates, restraints=reactions,
                 mesh_dofs={n.name:[getattr(n,d)["result"] for d in ("DX","DY","DZ","RX","RY","RZ")]
                            for n in soil},

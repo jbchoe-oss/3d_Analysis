@@ -91,16 +91,19 @@ def edit(parent, model, kind):
         selected = choice(["New load"]+[f"{case} / {i+1}  {row}" for _,case,i,row in entries])
         case = choice(dict.fromkeys([*model["loads"],*model["member_loads"]]))
         case.setEditable(True)
-        load_type = choice(["Point","UDL","Joint"])
+        target = choice(["Member","Joint"])
+        load_type = choice(["Vertical force","Horizontal force","Local force","Moment","UDL"])
         member,node = choice(model["members"]),choice(model["nodes"])
         direction = choice(DOFS[:3],"FY")
         fields = {}
         form.addRow("Entry",selected)
         form.addRow("Load case",case)
+        form.addRow("Apply to",target)
         form.addRow("Type",load_type)
         form.addRow("Member",member)
         form.addRow("Joint",node)
-        form.addRow("Global direction",direction)
+        form.addRow("Direction",direction)
+        form.addRow(W.QLabel("−GY = downward   ·   +GY = upward   ·   Moments: right-hand rule"))
         for key,label,default in [("value","Force / intensity (kN, kN/m)",0),
                                   ("start","Start or point (0=i, 1=j)",.5),("end","UDL end",1),
                                   ("ex","Offset X (m)",0),("ey","Offset Y (m)",0),("ez","Offset Z (m)",0)]:
@@ -110,56 +113,79 @@ def edit(parent, model, kind):
         form.addRow(remove)
 
         def switch():
-            joint = load_type.currentText()=="Joint"
+            joint=target.currentIndex()==1
+            for i in (2,4):
+                load_type.model().item(i).setEnabled(not joint)
+            if joint and load_type.currentIndex() in (2,4):
+                load_type.setCurrentIndex(0)
+            kind=load_type.currentText()
             member.setEnabled(not joint)
             node.setEnabled(joint)
             direction.clear()
-            direction.addItems(DOFS if joint else DOFS[:3])
-            direction.setCurrentText("FY")
-            for k,w in fields.items():
-                w.setEnabled(k=="value" or (not joint and (k!="end" or load_type.currentText()=="UDL")))
-            fields["start"].setText("0" if load_type.currentText()=="UDL" else "0.5")
+            codes={"Vertical force":["FY"],"Horizontal force":["FX","FZ"],
+                   "Local force":["Fx","Fy","Fz"],"Moment":["MX","MY","MZ"],
+                   "UDL":["FY","FX","FZ","Fx","Fy","Fz"]}[kind]
+            if kind=="Moment" and not joint:
+                codes+=["Mx","My","Mz"]
+            for code in codes:
+                axis=code[1]
+                label="G"+axis+"  ·  global" if axis.isupper() else axis.upper()+"  ·  local"
+                direction.addItem(label,code)
+            form.labelForField(fields["value"]).setText({"Moment":"Moment (kN·m)","UDL":"Intensity (kN/m)"}.get(kind,"Force (kN)"))
+            for key,w in fields.items():
+                w.setEnabled(key=="value" or (not joint and (key=="start" or
+                             (key=="end" and kind=="UDL") or (key in ("ex","ey","ez") and kind!="Moment"))))
+            fields["start"].setText("0" if kind=="UDL" else "0.5")
+        target.currentIndexChanged.connect(switch)
         load_type.currentIndexChanged.connect(switch)
         switch()
 
         def populate(index):
             remove.setChecked(False)
             if index:
-                group,name,_,row = entries[index-1]
+                group,name,_,row=entries[index-1]
                 case.setCurrentText(name)
-                if group=="loads":
-                    load_type.setCurrentText("Joint")
-                    node.setCurrentText(row[0])
-                    direction.setCurrentText(row[1])
-                    fields["value"].setText(str(row[2]))
-                else:
-                    load_type.setCurrentText(row[1])
-                    member.setCurrentText(row[0])
-                    direction.setCurrentText(row[2])
-                    for w,v in zip(fields.values(),row[3:]):
-                        w.setText(str(v))
+                joint=group=="loads"
+                target.setCurrentIndex(int(joint))
+                code=row[1 if joint else 2]
+                kind=("Moment" if code.startswith("M") else "UDL" if not joint and row[1]=="UDL"
+                      else "Local force" if code[1].islower() else "Vertical force" if code=="FY" else "Horizontal force")
+                load_type.setCurrentText(kind)
+                (node if joint else member).setCurrentText(row[0])
+                direction.setCurrentIndex(direction.findData(code))
+                for w,v in zip(fields.values(),row[2:] if joint else row[3:]):
+                    w.setText(str(v))
             else:
-                load_type.setCurrentText("Point")
+                target.setCurrentIndex(0)
+                load_type.setCurrentIndex(0)
                 for w,v in zip(fields.values(),[0,.5,1,0,0,0]):
                     w.setText(str(v))
         selected.currentIndexChanged.connect(populate)
 
         def apply():
-            idx = selected.currentIndex()
-            name = case.currentText().strip()
+            idx=selected.currentIndex()
+            name=case.currentText().strip()
             if not name or (not idx and remove.isChecked()):
                 raise ValueError("Choose a case or load")
             if idx:
-                group,old,i,_ = entries[idx-1]
+                group,old,i,_=entries[idx-1]
                 model[group][old].pop(i)
-            if not remove.isChecked():
-                if load_type.currentText()=="Joint":
-                    row = [node.currentText(),direction.currentText(),number(float(fields["value"].text()))]
-                    model["loads"].setdefault(name,[]).append(row)
-                else:
-                    row = [member.currentText(),load_type.currentText(),direction.currentText(),
-                           *(number(float(w.text())) for w in fields.values())]
-                    model["member_loads"].setdefault(name,[]).append(row)
+            if remove.isChecked():
+                return
+            code=direction.currentData()
+            value=number(float(fields["value"].text()))
+            if target.currentIndex()==1:
+                model["loads"].setdefault(name,[]).append([node.currentText(),code,value])
+            else:
+                kind=load_type.currentText()
+                if kind not in ("UDL","Moment"):
+                    kind="Point"
+                start=number(float(fields["start"].text()))
+                end=number(float(fields["end"].text())) if kind=="UDL" else 1
+                if not 0<=start<=1 or (kind=="UDL" and not start<end<=1):
+                    raise ValueError("Use stations 0 to 1 with start < end for UDL")
+                offsets=[number(float(fields[k].text())) for k in ("ex","ey","ez")] if kind!="Moment" else [0]*3
+                model["member_loads"].setdefault(name,[]).append([member.currentText(),kind,code,value,start,end,*offsets])
     else:
         settings = model["settings"]
         plane = choice(["3D","XY","ZY"],settings.get("plane","3D"))

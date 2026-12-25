@@ -118,7 +118,7 @@ def explorer(win):
     entries = {}
     for group,items in [
         ("Geometry",["nodes","members","shape","mat"]),
-        ("Properties",["frame","column","zones","supports"]),
+        ("Properties",["frame","column","beta","zones","supports"]),
         ("Analysis",["loads","member_loads","combinations","limits","settings"]),
         ("Results",list(range(win.mode.count())))]:
         root = W.QTreeWidgetItem(tree,[group])

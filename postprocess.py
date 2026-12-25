@@ -4,6 +4,7 @@ import numpy as np
 from PySide6 import QtWidgets as W
 from PySide6.QtCore import Qt
 from views import FORCES
+from frame import force_axis
 
 TYPES = ["Node Displacements","Support Reactions","Beam End Forces","Beam Section Forces",
          "Plate centers","Base Pressure · global Y","Beam envelope","Soil Bearing Capacity","Shear & Moment Min/Max"]
@@ -83,6 +84,10 @@ class Browser(W.QWidget):
             win.side.parentWidget().setSizes([0,0,1000] if expanded else [180,650,450])
         wide.toggled.connect(resize_table)
         self.all_cases.toggled.connect(self.refresh)
+        self.global_force = W.QCheckBox("Global XYZ end forces")
+        self.global_force.toggled.connect(self.refresh)
+        self.global_force.hide()
+        layout.addWidget(self.global_force)
         self.search = W.QLineEdit()
         self.search.setPlaceholderText("Filter rows…")
         layout.addWidget(self.search)
@@ -117,14 +122,23 @@ class Browser(W.QWidget):
             self.label.setText("Run analysis (F5) to populate results.")
             return
         kind = self.kind.currentIndex()
+        self.global_force.setVisible(kind==2)
+        global_end=kind==2 and self.global_force.isChecked()
         self.all_cases.setEnabled(kind!=6)
         for c in (w.results if self.all_cases.isChecked() and kind!=6 else [combo]):
             labels,values = rows(w.results,c,kind,w.member.currentText())
+            if global_end:
+                for row in values:
+                    basis=np.asarray(w.results[c]["axes"]["members"][row[0]])
+                    row[2:]=(np.array(row[2:]).reshape(2,3) @ basis).flatten().tolist()
+                labels=labels[:2]+["Global "+label for label in labels[2:]]
             self.headers = ["Load",*labels]
             self.values.extend([["All" if kind==6 else c,*row] for row in values])
         scope = "All combinations" if kind==6 or self.all_cases.isChecked() else combo
         self.label.setText(scope+"  ·  "+["Global axes","Total including springs","Local axes · i and j",
             "Local axes · x from i","Element local axes","Positive settlement","Sampled extrema","Peak / allowable · soil only","Sampled member extrema"][kind])
+        if global_end:
+            self.label.setText(scope+" · Global end forces · double click opens local section diagram")
         self.populate()
 
     def populate(self):
@@ -251,8 +265,21 @@ def diagrams(ax,w,case,field):
     ax.set_title(field+"   /   local "+("kN" if idx<4 else "kN·m")+"   /   sampled peaks")
 
 
+def moment_arrow(ax,point,moment,length,text):
+    # Construct the arc in physical XYZ, then map to the XZY display.
+    unit=moment/np.linalg.norm(moment)
+    u=np.cross(unit,np.eye(3)[np.argmin(abs(unit))])
+    u/=np.linalg.norm(u)
+    v=np.cross(unit,u)
+    t=np.linspace(0,1.55*np.pi,48)
+    curve=(point+length*.46*(np.outer(np.cos(t),u)+np.outer(np.sin(t),v)))[:,[0,2,1]]
+    color="#952591"
+    ax.plot(*curve.T,color=color,lw=2)
+    ax.quiver(*curve[-4],*(curve[-1]-curve[-4]),color=color,arrow_length_ratio=.8,lw=2)
+    ax.text(*curve[12],text,color=color,fontsize=8)
+
+
 def vectors(ax,w,case,load):
-    """Global vectors in a plot with axes X, Z, Y."""
     data=w.data
     length=.17*max(data["mat"]["X"],data["mat"]["Z"])
     arrows=[]
@@ -260,35 +287,48 @@ def vectors(ax,w,case,load):
     if load is None:
         for k,row in case["restraints"].items():
             force=np.array(row["total"][:3])
-            arrows.append((row["xyz"],force,k))
-            if np.linalg.norm(row["total"][3:])>1e-7:
-                moments.append((row["xyz"],"M "+",".join(f"{v:.3g}" for v in row["total"][3:])))
+            arrows.append((row["xyz"],force,f"{np.linalg.norm(force):.3g} kN",None))
+            for i,m in enumerate(row["total"][3:]):
+                if abs(m)>1e-7:
+                    moments.append((row["xyz"],np.eye(3)[i]*m,f"M{'XYZ'[i]} {m:+.3g} kNm"))
     else:
         for key,axis,value in data["loads"].get(load,[]):
             pt=data["nodes"][key]
+            vec=np.eye(3)["XYZ".index(axis[1])]*value
             if axis.startswith("M"):
-                moments.append((pt,f"{axis} {value:g}"))
+                moments.append((pt,vec,f"{axis} {value:+g} kNm"))
             else:
-                arrows.append((pt,np.eye(3)["XYZ".index(axis[1])]*value,key))
-        for key,kind,axis,value,a,b,*e in data.get("member_loads",{}).get(load,[]):
+                arrows.append((pt,vec,f"G{axis[1]} {value:+g} kN",None))
+        for group,(key,kind,axis,value,a,b,*e) in enumerate(data.get("member_loads",{}).get(load,[])):
             i,j=data["members"][key]
-            for index,t in enumerate([a] if kind=="Point" else np.linspace(a,b,7)):
+            vec=force_axis(w.model.members[key],axis)*value
+            direction="G"+axis[1] if axis[1].isupper() else "local "+axis[1]
+            for index,t in enumerate(np.linspace(a,b,9) if kind=="UDL" else [a]):
                 pt=(1-t)*np.array(data["nodes"][i])+t*np.array(data["nodes"][j])+e
-                label=key if kind=="Point" else "UDL" if index==3 else ""
-                arrows.append((pt,np.eye(3)["XYZ".index(axis[1])]*value,label))
-    peak=max((np.linalg.norm(f) for _,f,_ in arrows),default=0)
-    for pt,force,label in arrows:
+                if kind=="Moment":
+                    moments.append((pt,vec,f"{direction} {value:+g} kNm"))
+                elif kind=="UDL":
+                    arrows.append((pt,vec,f"{direction} {value:+g} kN/m" if index==4 else "",group))
+                else:
+                    arrows.append((pt,vec,f"{direction} {value:+g} kN",None))
+    peak=max((np.linalg.norm(f) for _,f,_,g in arrows if g is None),default=0)
+    rails={}
+    for pt,force,label,group in arrows:
         mag=np.linalg.norm(force)
         if mag<1e-8:
             continue
         p=np.array(pt)[[0,2,1]]
-        vec=force[[0,2,1]]/mag*length*(.4+.6*mag/peak)
+        vec=force[[0,2,1]]/mag*length*(.7 if group is not None else .4+.6*mag/peak)
         tail=p-vec if load is not None else p
         color="#c13620" if load is not None else "#00656a"
+        if group is not None:
+            rails.setdefault(group,[]).append(tail)
         ax.quiver(*tail,*vec,color=color,linewidth=1.4,arrow_length_ratio=.22)
         if label and (load is not None or mag>=peak*.995):
-            text=f"{mag:.3g} "+("kN/m" if label=="UDL" else "kN")
-            ax.text(*(tail if load is not None else tail+vec),text,color=color,fontsize=8)
-    for pt,text in moments:
-        ax.text(*np.array(pt)[[0,2,1]],text+" kNm",color="#973497")
+            ax.text(*(tail if load is not None else tail+vec),label,color=color,fontsize=8)
+    for line in rails.values():
+        ax.plot(*np.array(line).T,color="#c13620",lw=1.6)
+    for pt,vec,text in moments:
+        if np.linalg.norm(vec)>1e-8:
+            moment_arrow(ax,pt,vec,length,text)
     ax.set_title(f"Applied loads   /   {load}" if load is not None else "Support reactions   /   kN")

@@ -45,6 +45,8 @@ def translate(data,selected,shift,copy):
         targets=data.get("column",{}).get("targets",[])
         for name,a,b in edges:
             new=link(data,mapping[a],mapping[b])
+            if name in data.get("beta",{}):
+                data["beta"][new]=data["beta"][name]
             if name in targets:
                 targets.append(new)
         return set(mapping.values())

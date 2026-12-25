@@ -13,6 +13,7 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
 import reference
 import postprocess
+import axes_ui
 import workspace_ui as ui
 from PySide6.QtGui import QColor
 from analyze import build
@@ -23,6 +24,7 @@ from views import FORCES,PLATES,PM,member_plot,plate_plot,interaction
 ROOT = Path(__file__).resolve().parent
 FIELDS = {
     "shape": "Use Footprint to set size and boundary",
+    "beta": "Member name : rotation about local x (degrees)",
     "settings": "Plane and automatic restraints",
     "supports": "Restrained DOFs at frame nodes",
     "column": "RC section for nominal interaction only",
@@ -135,6 +137,39 @@ class Window(W.QMainWindow):
             select.addWidget(w)
             w.currentIndexChanged.connect(self.draw)
         self.mode.currentIndexChanged.connect(self.options)
+        self.axisbar=W.QWidget()
+        axes=W.QHBoxLayout(self.axisbar)
+        axes.setContentsMargins(0,0,0,0)
+        self.global_axes=W.QCheckBox("Global XYZ")
+        self.global_axes.setChecked(True)
+        self.local_axes=W.QComboBox()
+        self.local_axes.addItems(["Local off","Member xyz","All members"])
+        self.local_axes.setCurrentIndex(1)
+        self.plate_id=W.QComboBox()
+        self.beta_btn=W.QPushButton("BETA °")
+        self.beta_btn.clicked.connect(self.assign_beta)
+        for widget in (self.global_axes,self.local_axes,self.beta_btn):
+            axes.addWidget(widget)
+        self.global_axes.toggled.connect(self.draw)
+        self.local_axes.currentIndexChanged.connect(self.draw)
+        self.plate_id.currentIndexChanged.connect(self.draw)
+        view.addWidget(self.axisbar)
+        self.labelbar=W.QWidget()
+        labels=W.QHBoxLayout(self.labelbar)
+        labels.setContentsMargins(0,0,0,0)
+        self.joint_labels=W.QCheckBox("Joint ID")
+        self.joint_labels.setChecked(True)
+        self.mesh_nodes=W.QCheckBox("Node ID")
+        self.plate_labels=W.QCheckBox("Plate ID")
+        for cb in (self.joint_labels,self.mesh_nodes,self.plate_labels):
+            labels.addWidget(cb)
+            cb.toggled.connect(self.draw)
+        self.plate_axes=W.QComboBox()
+        self.plate_axes.addItems(["Plate axes off","Plate xyz","All plate axes"])
+        self.plate_axes.currentIndexChanged.connect(self.draw)
+        labels.addWidget(self.plate_axes)
+        labels.addWidget(self.plate_id)
+        view.addWidget(self.labelbar)
         self.options()
         self.fig = Figure(layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.fig)
@@ -213,6 +248,22 @@ class Window(W.QMainWindow):
             self.side.setCurrentIndex(1)
             self.browser.kind.setCurrentIndex(index)
 
+    def assign_beta(self):
+        try:
+            data=self.read()
+            key=self.member.currentText()
+            angle,ok=W.QInputDialog.getDouble(self,"Member BETA",key+"   /   rotation about local x (degrees)",
+                                              data["beta"].get(key,0),-360,360,4)
+            if ok:
+                data["beta"][key]=angle
+                build(data)
+                self.fill(data)
+                self.member.setCurrentText(key)
+                self.section.setCurrentText("beta")
+                self.dirty=True
+        except Exception as exc:
+            self.error(exc)
+
     def draft(self):
         from drafting import Draft
         try:
@@ -241,7 +292,10 @@ class Window(W.QMainWindow):
 
     def options(self):
         mode = self.mode.currentIndex()
-        self.member.setVisible(mode in (4,7,9))
+        self.member.setVisible(mode in (0,1,4,7,9,10,11))
+        self.axisbar.setVisible(mode in (0,1,9,10,11))
+        self.labelbar.setVisible(mode in (0,1,2,3,5,9,10,11))
+        self.joint_labels.setVisible(mode not in (2,3,5))
         self.detail.setVisible(4<=mode<=10)
         self.detail.blockSignals(True)
         self.detail.clear()
@@ -359,6 +413,8 @@ class Window(W.QMainWindow):
                 self.verdict.setText("Ready to run")
             self.dirty_view = True
             self.grid = None
+            self.plate_id.clear()
+            self.plate_id.addItems(list(model.quads))
             self.member.clear()
             self.member.addItems(list(data["members"]))
             self.model,self.data = model,data
@@ -442,6 +498,8 @@ class Window(W.QMainWindow):
     def draw(self):
         if getattr(self,"dirty_view",True):
             return
+        self.plate_id.setVisible(self.plate_axes.currentIndex()==1)
+        self.beta_btn.setText(f"BETA {self.data.get('beta',{}).get(self.member.currentText(),0):g}°")
         self.fig.clear()
         case = self.results.get(self.combo.currentText())
         mode = self.mode.currentIndex()
@@ -532,7 +590,7 @@ class Window(W.QMainWindow):
                     poly,_ = section(spec)
                     member = self.model.members[name]
                     principal = member.T()[1:3,:3]
-                    theta = np.radians(member.rotation)
+                    theta = np.radians(properties(poly)[3])
                     c,s = np.cos(theta),np.sin(theta)
                     yz = np.array([[c,-s],[s,c]]) @ principal
                     offsets = (np.asarray(poly.exterior.coords) @ yz)[:,[0,2,1]] / 1000
@@ -546,7 +604,8 @@ class Window(W.QMainWindow):
                 ax.plot(*zip(pts[a],pts[b]),color="#174563",lw=3,picker=4,gid=("members",name))
             for name,p in pts.items():
                 ax.plot(*p,"o",color="#ed803b",picker=6,gid=("nodes",name))
-                ax.text(*p,"  "+name,fontsize=9)
+                if self.joint_labels.isChecked():
+                    ax.text(*p,"  "+name,fontsize=9)
             span = np.ptp(np.vstack([np.vstack(faces),list(pts.values())]),axis=0)
             ax.set_box_aspect(np.maximum(span,span.max()*.15))
             ax.set(xlabel="X (m)",ylabel="Z (m)",zlabel="Y (m)")
@@ -558,6 +617,10 @@ class Window(W.QMainWindow):
                 postprocess.vectors(ax,self,case,None)
             if mode==9 and case:
                 postprocess.diagrams(ax,self,case,field)
+            axes_ui.annotate(self,ax,pts)
+            axes_ui.mesh_labels(self,ax,case=case,scale=scale)
+        if case and mode in (2,3,5):
+            axes_ui.mesh_labels(self,self.fig.axes[0],plan=True)
         self.canvas.draw_idle()
 
 

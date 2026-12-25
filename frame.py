@@ -59,11 +59,22 @@ def stations(member):
     return rows
 
 
+def force_axis(member,direction):
+    index = "XYZ".index(direction[1].upper())
+    axis = member.T()[index,:3].copy() if direction[1].islower() else np.eye(3)[index]
+    axis[np.abs(axis)<1e-14]=0
+    return axis
+
+
 def member_load(m, item, factor, plane, accumulate):
     """Global force intensity at an offset from the centroidal line."""
     name,kind,direction,value,start,end,ex,ey,ez = item
-    if direction not in ("FX","FY","FZ") or kind not in ("Point","UDL"):
-        raise ValueError("Expected Point or UDL with global FX, FY or FZ")
+    is_moment=kind=="Moment"
+    if is_moment:
+        if direction not in ("MX","MY","MZ","Mx","My","Mz") or any((ex,ey,ez)):
+            raise ValueError("Point moment requires a moment axis and zero offsets")
+    elif direction not in ("FX","FY","FZ","Fx","Fy","Fz") or kind not in ("Point","UDL"):
+        raise ValueError("Expected Point or UDL with FX/FY/FZ or local Fx/Fy/Fz")
     if any(type(v) not in (int,float) or not np.isfinite(v)
            for v in (value,start,end,ex,ey,ez)):
         raise ValueError("Invalid member load number")
@@ -74,16 +85,21 @@ def member_load(m, item, factor, plane, accumulate):
     n = member.i_node
     j = member.j_node
     axis = np.subtract([j.X,j.Y,j.Z],[n.X,n.Y,n.Z])
-    force = np.eye(3)[("FX","FY","FZ").index(direction)]*value*factor
-    couple = np.cross([ex,ey,ez],force)
+    vector = force_axis(member,direction)*value*factor
+    force = np.zeros(3) if is_moment else vector
+    couple = vector if is_moment else np.cross([ex,ey,ez],force)
     if ((plane=="XY" and (force[2] or couple[0] or couple[1])) or
             (plane=="ZY" and (force[0] or couple[1] or couple[2]))):
         raise ValueError("Out-of-plane member load")
-    if kind=="Point":
+    if is_moment:
+        center,total,samples=start,1,[(start,1)]
+    elif kind=="Point":
         center,total = start,1
         samples = [(start,1)]
         if start in (0,1):
-            m.add_node_load((n if start==0 else j).name,direction,value*factor,"combined")
+            for d,v in zip(("FX","FY","FZ"),force):
+                if v:
+                    m.add_node_load((n if start==0 else j).name,d,v,"combined")
         else:
             m.add_member_pt_load(name,direction,value*factor,start*length,"combined")
     else:
