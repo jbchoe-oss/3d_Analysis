@@ -420,6 +420,20 @@ class Window(W.QMainWindow):
             ax.add_collection3d(Poly3DCollection(faces,facecolors=colors,edgecolors="#6296a6",linewidths=.65,alpha=.75))
             pts = {k:position(v,case["nodes"][k] if case else [0]*3) for k,v in self.data["nodes"].items()}
             for name,(a,b) in self.data["members"].items():
+                spec = self.data["column"]
+                if name in spec.get("targets",[]):
+                    poly,_ = section(spec)
+                    member = self.model.members[name]
+                    principal = member.T()[1:3,:3]
+                    theta = np.radians(member.rotation)
+                    c,s = np.cos(theta),np.sin(theta)
+                    yz = np.array([[c,-s],[s,c]]) @ principal
+                    offsets = (np.asarray(poly.exterior.coords) @ yz)[:,[0,2,1]] / 1000
+                    base,top = pts[a]+offsets,pts[b]+offsets
+                    sides = [[base[i-1],base[i],top[i],top[i-1]] for i in range(1,len(base))]
+                    ax.add_collection3d(Poly3DCollection(sides,facecolors="#507a97",alpha=.42,linewidths=0))
+                    for rim in (base,top):
+                        ax.plot(*rim.T,color="#345673",lw=.8)
                 if scale:
                     ax.plot(*np.array([self.data["nodes"][i] for i in (a,b)]).T[[0,2,1]],"--",color="#8593a4")
                 ax.plot(*zip(pts[a],pts[b]),color="#174563",lw=3,picker=4,gid=("members",name))

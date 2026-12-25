@@ -33,6 +33,14 @@ class Extensions(unittest.TestCase):
         r=solve(d,"Wind")
         self.assertAlmostEqual(sum(p["total"][0] for p in r["restraints"].values()),-40)
 
+    def test_fixed_base(self):
+        d=example()
+        d["supports"]={k:["DX","DY","DZ","RX","RY","RZ"] for k in "ABCD"}
+        r=solve(d,"Gravity")
+        self.assertAlmostEqual(r["summary"]["fixed_vertical_kN"],100)
+        self.assertIsNone(r["summary"]["mean_contact_kPa"])
+        self.assertEqual(r["foundation"]["checks"]["bearing_kPa"]["status"],"NOT_CHECKED")
+
     def test_shapes(self):
         d=example()
         for kind,expected in [("octagon",32*(math.sqrt(2)-1)),("circle",64*math.sin(math.pi/16)),("polygon",14)]:

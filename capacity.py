@@ -84,6 +84,10 @@ def surface(spec):
     fc,fy = .85*spec["fc"],spec["fy"]
     stiffness = spec["Es"]*spec["eps_c"]
     total = len(bars)*steel
+    def uniform(net_stress, axial):
+        sy,sz = steel*net_stress*bars.sum(axis=0)
+        return [axial,-sz,sy]
+
     rows = []
     span = np.linalg.norm(verts,axis=1).max()*3
     for angle in np.linspace(0,2*np.pi,49):
@@ -104,5 +108,5 @@ def surface(spec):
         sy,sz = (conc[:,None]*centers + forces@bars).T
         curve = np.column_stack((conc+forces.sum(axis=1),-sz,sy))
         pure = (poly.area-total)*fc+total*min(stiffness,fy)
-        rows.append(np.vstack(([-total*fy,0,0],curve,[pure,0,0])))
+        rows.append(np.vstack((uniform(-fy,-total*fy),curve,uniform(min(stiffness,fy)-fc,pure))))
     return np.array(rows)/[1000,1e6,1e6]

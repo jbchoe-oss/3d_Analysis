@@ -145,7 +145,8 @@ def solve(data, combo):
             value = number(load) * number(factor)
             m.add_node_load(ids[key], dof, value, case="combined")
             accumulate(m.nodes[ids[key]], np.eye(6)[DOFS.index(dof)] * value)
-    if residual[1] >= 0:
+    vertical_support = any(n.support_DY for n in m.nodes.values())
+    if residual[1] >= 0 and not vertical_support:
         raise ValueError("Compression-only mat requires net downward loading")
     m.add_load_combo("result", {"combined": 1})
     m.analyze(max_iter=100)
@@ -176,7 +177,7 @@ def solve(data, combo):
     pressure = [p["pressure_kPa"] for p in springs]
     area = sum(p["area_m2"] for p in springs)
     lumped = sum(p["area_m2"] for p in springs if p["settlement_mm"] > 1e-7)
-    if lumped == 0:
+    if lumped == 0 and not vertical_support:
         raise ValueError("No compressive contact")
     summary = dict(reaction_kN=sum(p["reaction_kN"][1] for p in springs),
                    lumped_contact_m2=lumped,
@@ -193,11 +194,12 @@ def solve(data, combo):
                         shear=q.shear(combo_name="result").flatten().tolist())
               for key, q in m.quads.items()}
     contact, uplift = areas(plates, springs)
-    if contact <= 0:
+    if contact <= 0 and not vertical_support:
         raise ValueError("No contact area")
     summary.update(contact_m2=contact, contact_pct=100*contact/area,
                    uplift_m2=uplift, uplift_pct=100*uplift/area,
-                   mean_contact_kPa=summary["reaction_kN"]/contact)
+                   mean_contact_kPa=summary["reaction_kN"]/contact if contact else None,
+                   fixed_vertical_kN=sum(n.RxnFY["result"] for n in m.nodes.values() if n.support_DY))
     return dict(summary=summary, foundation=evaluate(data, combo, nodes, summary), residual=residual.tolist(), springs=springs,
                 nodes=nodes, members=members, plates=plates, restraints=reactions,
                 node_ids=ids, stations={k:stations(v) for k,v in m.members.items()})
@@ -218,7 +220,7 @@ def main():
         args.o.write_text(report, encoding="utf-8")
         for name, case in result.items():
             s = case["summary"]
-            print(f"{name}: Ry={s['reaction_kN']:.3f} kN, contact={s['contact_pct']:.2f}%, "
+            print(f"{name}: soil Ry={s['reaction_kN']:.3f}, fixed Ry={s['fixed_vertical_kN']:.3f} kN, contact={s['contact_pct']:.2f}%, "
                   f"uplift={s['uplift_nodes']} nodes, q_max={s['max_kPa']:.3f} kPa")
             for key, check in case["foundation"]["checks"].items():
                 if check["ratio"] is not None:

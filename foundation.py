@@ -58,7 +58,7 @@ def evaluate(data, combo, nodes, summary):
         limit = selected.get(key)
         if key in selected and (type(limit) not in (int,float) or not isfinite(limit) or limit <= 0):
             raise ValueError(f"Invalid limit: {key}")
-        ratio = value/limit if limit and value is not None else None
+        ratio = value/limit if limit and value is not None and summary.get("contact_m2",1)>0 else None
         status = "NOT_CHECKED" if ratio is None else ("OK" if ratio <= 1 else "NG")
         checks[key] = dict(value=value, limit=limit, ratio=ratio, status=status)
     return dict(base_mm=bases, pairs=pairs, checks=checks)
