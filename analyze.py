@@ -1,4 +1,5 @@
 """3D frame and compression-only mat analysis. Units: kN, m, rad."""
+from foundation import areas, evaluate
 import argparse
 import json
 import math
@@ -23,7 +24,7 @@ def positive(x):
 
 
 def build(data):
-    if set(data) != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
+    if set(data) - {"limits"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
         raise ValueError("Check model keys against example.json")
     if set(data["mat"]) != {"X","Z","thickness","mesh","ks","E","nu"} or set(data["frame"]) != {"E","nu","A","Iy","Iz","J"}:
         raise ValueError("Check mat and frame properties against example.json")
@@ -117,13 +118,13 @@ def solve(data, combo):
         raise ValueError(f"Unbalanced forces/moments: {residual}")
     pressure = [p["pressure_kPa"] for p in springs]
     area = sum(p["area_m2"] for p in springs)
-    contact = sum(p["area_m2"] for p in springs if p["settlement_mm"] > 1e-7)
-    if contact == 0:
+    lumped = sum(p["area_m2"] for p in springs if p["settlement_mm"] > 1e-7)
+    if lumped == 0:
         raise ValueError("No compressive contact")
     summary = dict(reaction_kN=sum(p["reaction_kN"][1] for p in springs),
-                   contact_m2=contact, contact_pct=100*contact/area,
+                   lumped_contact_m2=lumped,
                    uplift_nodes=sum(p["uplift"] for p in springs),
-                   uplift_m2=sum(p["area_m2"] for p in springs if p["uplift"]),
+                   lumped_uplift_m2=sum(p["area_m2"] for p in springs if p["uplift"]),
                    min_kPa=min(pressure), max_kPa=max(pressure),
                    max_settlement_mm=max(p["settlement_mm"] for p in springs))
     nodes = {key: [getattr(m.nodes[node], d)["result"] for d in
@@ -134,7 +135,13 @@ def solve(data, combo):
                         moment=q.moment(combo_name="result").flatten().tolist(),
                         shear=q.shear(combo_name="result").flatten().tolist())
               for key, q in m.quads.items()}
-    return dict(summary=summary, residual=residual.tolist(), springs=springs,
+    contact, uplift = areas(plates, springs)
+    if contact <= 0:
+        raise ValueError("No contact area")
+    summary.update(contact_m2=contact, contact_pct=100*contact/area,
+                   uplift_m2=uplift, uplift_pct=100*uplift/area,
+                   mean_contact_kPa=summary["reaction_kN"]/contact)
+    return dict(summary=summary, foundation=evaluate(data, combo, nodes, summary), residual=residual.tolist(), springs=springs,
                 nodes=nodes, members=members, plates=plates)
 
 
@@ -155,6 +162,9 @@ def main():
             s = case["summary"]
             print(f"{name}: Ry={s['reaction_kN']:.3f} kN, contact={s['contact_pct']:.2f}%, "
                   f"uplift={s['uplift_nodes']} nodes, q_max={s['max_kPa']:.3f} kPa")
+            for key, check in case["foundation"]["checks"].items():
+                if check["ratio"] is not None:
+                    print(f"  {key}: {check['status']} (D/C {check['ratio']:.4f})")
         print(args.o)
     except Exception as exc:
         parser.exit(1, f"Analysis failed: {type(exc).__name__}: {exc}\n")

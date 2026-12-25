@@ -11,5 +11,10 @@
     "D":[["E","FY",-25],["F","FY",-25],["G","FY",-25],["H","FY",-25]],
     "W":[["E","FX",10],["F","FX",10],["G","FX",10],["H","FX",10]]
   },
-  "combinations":{"Gravity":{"D":1},"Wind":{"D":1,"W":1},"Reverse":{"D":1,"W":-1}}
+  "combinations":{"Gravity":{"D":1},"Wind":{"D":1,"W":1},"Reverse":{"D":1,"W":-1}},
+  "limits": {
+    "Gravity":{"bearing_kPa":15,"settlement_mm":10,"differential_mm":5,"slope":0.002},
+    "Wind":{"bearing_kPa":18,"settlement_mm":10,"differential_mm":5,"slope":0.002},
+    "Reverse":{"bearing_kPa":18,"settlement_mm":10,"differential_mm":5,"slope":0.002}
+  }
 }
