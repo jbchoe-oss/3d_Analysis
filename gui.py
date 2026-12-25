@@ -11,6 +11,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolb
 from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
+import reference
+from PySide6.QtGui import QColor
 from analyze import build
 from capacity import surface, section, properties
 from dialogs import edit
@@ -81,6 +83,18 @@ class Window(W.QMainWindow):
             bar.addWidget(button)
             if fn == self.run:
                 button.setObjectName("run")
+        refbar = W.QHBoxLayout()
+        box.addLayout(refbar)
+        refbar.addWidget(W.QLabel("REFERENCE TESTS"))
+        self.references = W.QComboBox()
+        self.references.addItems(list(reference.CASES.values()))
+        refbar.addWidget(self.references)
+        self.test_button = W.QPushButton("Load && run test")
+        self.test_button.clicked.connect(self.run_reference)
+        refbar.addWidget(self.test_button)
+        self.verdict = W.QLabel("Choose a benchmark to compare against theory")
+        refbar.addWidget(self.verdict,1)
+        self.reference_key = None
         tools = W.QHBoxLayout()
         box.addLayout(tools)
         for kind in ("Footprint","Materials","Section","Loads","Supports","RC column"):
@@ -150,10 +164,53 @@ class Window(W.QMainWindow):
         self.stats.setObjectName("stats")
         self.stats.setWordWrap(True)
         view.addWidget(self.stats)
+        self.checks = W.QTableWidget(0,6)
+        self.checks.setHorizontalHeaderLabels(["Check","Reference","Computed","Abs. error","Tolerance","Status"])
+        self.checks.setEditTriggers(W.QAbstractItemView.NoEditTriggers)
+        self.checks.horizontalHeader().setSectionResizeMode(W.QHeaderView.Stretch)
+        self.checks.horizontalHeader().setSectionResizeMode(0,W.QHeaderView.ResizeToContents)
+        self.checks.verticalHeader().hide()
+        self.checks.verticalHeader().setDefaultSectionSize(25)
+        self.checks.setFixedHeight(187)
+        self.checks.hide()
+        view.addWidget(self.checks)
         self.mode.currentIndexChanged.connect(self.draw)
         self.combo.currentIndexChanged.connect(self.draw)
         self.factor.valueChanged.connect(self.draw)
         self.load(ROOT/"example.json")
+
+    def run_reference(self):
+        if not self.discard():
+            return
+        key = list(reference.CASES)[self.references.currentIndex()]
+        try:
+            self.load(reference.ROOT/(key+".json"))
+            self.reference_key = key
+            self.run()
+        except Exception as exc:
+            self.error(exc)
+
+    def show_checks(self):
+        key = self.reference_key
+        if not key:
+            return
+        rows = reference.compare(key,self.results)
+        self.checks.setRowCount(len(rows))
+        for i,(label,target,actual,error,tol,ok) in enumerate(rows):
+            cells = [label,*(f"{x:.7g}" for x in (target,actual,error,tol)),"PASS" if ok else "FAIL"]
+            for j,text in enumerate(cells):
+                item = W.QTableWidgetItem(text)
+                if j==5:
+                    item.setForeground(QColor("#00675b" if ok else "#bc3025"))
+                self.checks.setItem(i,j,item)
+        passed = sum(int(row[-1]) for row in rows)
+        self.verdict.setText(f"Test {key[:2]}   ·   {passed}/{len(rows)} passed")
+        self.checks.show()
+
+    def clear_checks(self):
+        self.reference_key = None
+        self.checks.hide()
+        self.verdict.setText("Choose a benchmark to compare against theory")
 
     def properties(self,kind):
         try:
@@ -177,6 +234,7 @@ class Window(W.QMainWindow):
         self.detail.blockSignals(False)
 
     def invalidate(self):
+        self.clear_checks()
         self.dirty = True
         self.dirty_view = True
         self.results = {}
@@ -224,6 +282,7 @@ class Window(W.QMainWindow):
         self.statusBar().showMessage(str(path))
 
     def fill(self,data):
+        self.clear_checks()
         for k,t in self.tables.items():
             t.blockSignals(True)
             rows = data.get(k,{})
@@ -251,6 +310,8 @@ class Window(W.QMainWindow):
     def write(self,data,name):
         path,_ = W.QFileDialog.getSaveFileName(self,"Save",name,"JSON (*.json)")
         if path:
+            if Path(path).resolve().is_relative_to(reference.ROOT.resolve()):
+                raise ValueError("Save outside the references folder")
             Path(path).write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
             return True
 
@@ -275,6 +336,9 @@ class Window(W.QMainWindow):
         try:
             data = self.read()
             model,_,_,_ = build(data)
+            self.checks.hide()
+            if self.reference_key:
+                self.verdict.setText("Ready to run")
             self.dirty_view = True
             self.grid = None
             self.member.clear()
@@ -295,6 +359,8 @@ class Window(W.QMainWindow):
             return
         self.centralWidget().setEnabled(False)
         self.stats.setText("Solving all combinations…")
+        if self.reference_key:
+            self.verdict.setText("Running…")
         (self.folder/"input.json").write_text(json.dumps(self.data),encoding="utf-8")
         self.proc.setWorkingDirectory(str(self.folder))
         self.proc.start(sys.executable,[str(ROOT/"analyze.py"),"input.json","-o","output.json"])
@@ -313,7 +379,9 @@ class Window(W.QMainWindow):
             self.combo.addItems(list(self.results))
             self.mode.setCurrentIndex(2)
             self.draw()
+            self.show_checks()
         except Exception as exc:
+            self.clear_checks()
             self.stats.setText("Analysis failed")
             self.error(exc)
 
