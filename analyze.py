@@ -26,7 +26,7 @@ def positive(x):
 
 
 def build(data):
-    if set(data) - {"limits","zones","supports","settings","column","shape","member_loads","beta"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
+    if set(data) - {"limits","zones","supports","settings","column","shape","member_loads","beta","foundation_options"} != {"mat", "frame", "nodes", "members", "loads", "combinations"}:
         raise ValueError("Check model keys against example.json")
     if set(data["mat"]) != {"X","Z","thickness","mesh","ks","E","nu"} or set(data["frame"]) != {"E","nu","A","Iy","Iz","J"}:
         raise ValueError("Check mat and frame properties against example.json")
@@ -50,8 +50,16 @@ def build(data):
     if not bases or len(set(map(tuple, coords.values()))) != len(coords):
         raise ValueError("Missing base or duplicate coordinates")
     xs, zs = zip(*bases)
-    zones = []
     xs, zs = set(xs), set(zs)
+    options = data.get("foundation_options", {})
+    mode = options.get("spring", "compression")
+    direction = {"compression": "-", "both": None, "tension": "+"}[mode]
+    anchors = options.get("anchor", 0)
+    if anchors:
+        positive(anchors)
+        xs.update((X/4, 3*X/4))
+        zs.update((Z/4, 3*Z/4))
+    zones = []
     for rect in data.get("zones", {}).values():
         a,b,c,d,k = map(number,rect)
         if not (0 <= a < b <= X and 0 <= c < d <= Z and k > 0):
@@ -70,6 +78,8 @@ def build(data):
         mat_model.generate()
         soil = list(mat_model.nodes.values())
 
+    elif data["shape"]["type"]=="ring":
+        soil = mesher.ring_mesh(m,mat,data["shape"])
     else:
         soil = mesher.generate(m,polygon,mat,xs,zs)
 
@@ -94,6 +104,16 @@ def build(data):
         poly,_ = section(column)
         area,iy,iz,angle = properties(poly)
         m.add_section("column",area,iy,iz,frame["J"])
+    pedestal = options.get("pedestal")
+    if pedestal:
+        m.add_material("pedestal",30e6,12.5e6,.2,0)
+        m.add_section("pedestal",*(positive(pedestal[k]) for k in ("A","Iy","Iz","J")))
+    ties=options.get("ties",{})
+    if ties:
+        b,d=ties["width"],ties["depth"]
+        u,v=sorted((b,d))
+        j=v*u**3*(1/3-.21*u/v*(1-u**4/(12*v**4)))
+        m.add_section("tie",b*d,d*b**3/12,b*d**3/12,j)
     beta=data.get("beta",{})
     if not isinstance(beta,dict) or beta.keys()-data["members"].keys():
         raise ValueError("BETA must map existing members to degrees")
@@ -104,7 +124,11 @@ def build(data):
             raise ValueError("Zero length or duplicate member")
         edges.add(edge)
         roll = number(beta.get(name,0))
-        if name in targets:
+        if name in ties.get("beams",{}):
+            m.add_member(name,ids[a],ids[b],"pedestal","tie")
+        elif pedestal and (name in pedestal["members"] or name in [k+"U" for k in ties.get("upper",{})]):
+            m.add_member(name,ids[a],ids[b],"pedestal","pedestal",rotation=pedestal["roll"]+roll)
+        elif name in targets:
             m.add_member(name,ids[a],ids[b],"frame","column",rotation=angle+roll)
         else:
             m.add_member(name, ids[a], ids[b], "frame", "section",rotation=roll)
@@ -123,7 +147,18 @@ def build(data):
         raise ValueError("Tributary area mismatch")
     for n in soil:
         stiffness = sum(a*k for a,k in parts[n.name])
-        m.def_support_spring(n.name,"DY",stiffness,"-")
+        m.def_support_spring(n.name,"DY",stiffness,direction)
+    if anchors:
+        for ix,x in enumerate((X/4, 3*X/4)):
+            for iz,z in enumerate((Z/4, 3*Z/4)):
+                ax,az=x,z
+                if data.get("shape",{}).get("type")=="ring":
+                    offset=(X+data["shape"]["inner"])/(4*math.sqrt(2))
+                    ax,az=X/2+(2*ix-1)*offset,Z/2+(2*iz-1)*offset
+                key = f"Anchor{ix+1}{iz+1}"
+                m.add_node(key,ax,-t,az)
+                m.def_support(key,True,True,True,True,True,True)
+                m.add_spring(key,key,joint(ax,az),anchors,tension_only=True)
     return m, ids, soil, parts
 
 
@@ -143,6 +178,18 @@ def solve(data, combo):
         number(factor)
         if case not in data["loads"] and case not in data.get("member_loads",{}):
             raise ValueError("Unknown load case "+case)
+        if case=="D" and "weights" in data.get("foundation_options",{}):
+            from shapes import dead_loads
+            loads={}
+            for node,value in dead_loads(m,data):
+                loads[node.name]=loads.get(node.name,0.)+value*factor
+            expected=sum(v for k,v in data["foundation_options"]["weights"].items() if k!="girder")*factor
+            if not math.isclose(sum(loads.values()),expected,abs_tol=1e-6,rel_tol=1e-7):
+                raise ValueError("Dead load area mismatch")
+            for name,value in loads.items():
+                if value:
+                    m.add_node_load(name,"FY",-value,case="combined")
+                    accumulate(m.nodes[name],np.array([0,-value,0,0,0,0]))
         for item in data.get("member_loads",{}).get(case,[]):
             member_load(m,item,factor,data.get("settings",{}).get("plane","3D"),accumulate)
         for key, dof, load in data["loads"].get(case,[]):
@@ -150,7 +197,11 @@ def solve(data, combo):
             m.add_node_load(ids[key], dof, value, case="combined")
             accumulate(m.nodes[ids[key]], np.eye(6)[DOFS.index(dof)] * value)
     vertical_support = any(n.support_DY for n in m.nodes.values())
-    if residual[1] >= 0 and not vertical_support:
+    mode = data.get("foundation_options", {}).get("spring", "compression")
+    compression = mode == "compression"
+    if mode == "tension" and residual[1] <= 0 and not any(n.support_DY for n in soil):
+        raise ValueError("Tension-only springs require net upward loading")
+    if compression and residual[1] >= 0 and not vertical_support:
         raise ValueError("Compression-only mat requires net downward loading")
     m.add_load_combo("result", {"combined": 1})
     m.analyze(max_iter=100)
@@ -168,12 +219,12 @@ def solve(data, combo):
         r = [getattr(n, "Rxn"+d)["result"] for d in DOFS]
         if n.support_DY:
             r[1] = 0.
-        if not math.isclose(r[1], k*max(0, s), rel_tol=1e-6, abs_tol=1e-7):
+        if not math.isclose(r[1], k*({"compression":max(s,0),"both":s,"tension":min(s,0)}[mode]), rel_tol=1e-6, abs_tol=1e-7):
             raise ValueError("Inconsistent spring reaction")
 
         springs.append(dict(node=n.name, x=n.X, z=n.Z, area_m2=area,
-                            settlement_mm=s*1000, pressure_kPa=max(0, r[1])/area,
-                            peak_kPa=max(ks*max(s,0) for _,ks in parts[n.name]),
+                            settlement_mm=s*1000, signed_kPa=r[1]/area, pressure_kPa=max(0, r[1])/area,
+                            peak_kPa=0. if mode=="tension" else max(ks*max(s,0) for _,ks in parts[n.name]),
                             stiffness=k, displacement=[n.DX["result"],-s,n.DZ["result"]],
                             reaction_kN=r[:3], uplift=bool(s < -1e-10)))
     if not np.all(np.abs(residual) <= 1e-6 * scale):
@@ -181,7 +232,7 @@ def solve(data, combo):
     pressure = [p["pressure_kPa"] for p in springs]
     area = sum(p["area_m2"] for p in springs)
     lumped = sum(p["area_m2"] for p in springs if p["settlement_mm"] > 1e-7)
-    if lumped == 0 and not vertical_support:
+    if compression and lumped == 0 and not vertical_support:
         raise ValueError("No compressive contact")
     summary = dict(reaction_kN=sum(p["reaction_kN"][1] for p in springs),
                    lumped_contact_m2=lumped,
@@ -198,12 +249,17 @@ def solve(data, combo):
                         shear=q.shear(combo_name="result").flatten().tolist())
               for key, q in m.quads.items()}
     contact, uplift = areas(plates, springs)
-    if contact <= 0 and not vertical_support:
+    if compression and contact <= 0 and not vertical_support:
         raise ValueError("No contact area")
     summary.update(contact_m2=contact, contact_pct=100*contact/area,
                    uplift_m2=uplift, uplift_pct=100*uplift/area,
-                   mean_contact_kPa=summary["reaction_kN"]/contact if contact else None,
+                   mean_contact_kPa=sum(max(0,p["reaction_kN"][1]) for p in springs)/contact if contact else None,
                    fixed_vertical_kN=sum(n.RxnFY["result"] for n in m.nodes.values() if n.support_DY))
+    for name, reaction in reactions.items():
+        if name in m.springs and name.startswith("Anchor"):
+            expected = -data["foundation_options"]["anchor"] * max(0, m.springs[name].j_node.DY["result"])
+            if not math.isclose(reaction["total"][1],expected,rel_tol=1e-6,abs_tol=1e-6):
+                raise ValueError("Anchor equilibrium failed")
     axes = {"members":{k:v.T()[:3,:3].tolist() for k,v in m.members.items()},
             "plates":{k:v.T()[:3,:3].tolist() for k,v in m.quads.items()}}
     return dict(axes=axes,summary=summary, foundation=evaluate(data, combo, nodes, summary), residual=residual.tolist(), springs=springs,

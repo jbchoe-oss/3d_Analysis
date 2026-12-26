@@ -1,0 +1,82 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Analysis · 기초 해석 검증</title><link rel="stylesheet" href="style.css">
+<header><b>◈ &nbsp; 3D Analysis</b> <span>Foundation Analysis</span><small>검증판 &nbsp; / &nbsp; PyNite</small></header>
+<main><form id="inputs">
+<h2>모델 입력</h2>
+<select id="preset" aria-label="검증 예제"><option>01　중심 하중 · 강체 근사</option><option selected>02　편심 하중 · 들림</option><option>03　4기둥 골조</option><option>04　링월 · 표고 및 자중</option><option>05　Tie-Girder · 연결보</option></select>
+<p id="note"></p>
+<button type="button" id="load">입력 JSON 열기</button><input id="file" type="file" accept=".json" hidden>
+<h4>기초 외곽</h4>
+<select id="footprint" aria-label="기초 형상"><option value="rectangle">사각형</option><option value="circle">원형</option><option value="octagon">팔각형</option><option value="ring">Ring Wall · 링월</option><option value="polygon">비정형</option></select>
+<div id="ringFields"><label>내경 m<input type="number" step="any" id="inner"></label><p>단일 기둥은 +X 방향, 4기둥은 대각선의 링 폭 중앙에 배치합니다.</p></div>
+<div id="outlineFields"><p>기초 X,Z 좌표 m · 세미콜론으로 구분</p><textarea id="boundary" aria-label="기초 꼭짓점"></textarea></div>
+<h4>Pedestal · 페데스탈</h4>
+<select id="pedestal" aria-label="페데스탈 형상"><option value="default">기존 예제 부재</option><option value="rectangle">사각형</option><option value="circle">원형</option><option value="octagon">팔각형</option><option value="polygon">비정형</option></select>
+<div id="pedDims"><label><span id="widthLabel">폭 m</span><input type="number" step="any" id="pw"></label><label id="depthLabel">깊이 m<input type="number" step="any" id="pd"></label></div>
+<div id="pedProfile"><p>단면 X,Z 좌표 m · 도심을 기둥 축에 정렬</p><textarea id="profile" aria-label="페데스탈 꼭짓점"></textarea></div>
+<p id="pedNote">기둥 전체 높이에 적용 · E 30 GPa</p>
+<div id="fields"></div>
+<h4>표고 · m</h4>
+<label>Ground EL<input id="ground" type="number" step="any" required></label>
+<label>Soil Height<input id="soilHeight" type="number" step="any" min="0" required></label>
+<label>TOG EL · 그라우트 상단<input id="tog" type="number" step="any" required></label>
+<label>Grout 두께<input id="grout" type="number" step="any" min="0" required></label>
+<label>Water Level EL<input id="water" type="number" step="any" required></label>
+<select id="showLevels" aria-label="표고 표시"><option value="on">3D 표고 표시</option><option value="off">표고 숨김</option></select>
+<select id="showWater" aria-label="지하수위 표시"><option value="on">지하수위 표시</option><option value="off">지하수위 숨김</option></select>
+<p>지하수위는 표시 전용 · 부력 및 수중단위중량 미적용</p>
+<div id="tiePanel">
+<h4>Tie-Girder · 연결보</h4>
+<select id="ties" aria-label="연결 방식"><option value="legacy">예제 상부 보 유지</option><option value="none">보 없음</option><option value="custom">연결보 직접 지정</option></select>
+<div id="tieEditor">
+<p>연결할 페데스탈 선택 · 단위 m</p>
+<div id="pairs"></div>
+<input type="hidden" id="links">
+<label>보 폭<input type="number" step="any" id="tieWidth"></label>
+<label>보 깊이<input type="number" step="any" id="tieDepth"></label>
+<label>보 상단 − Ground<input type="number" step="any" id="tieOffset"></label>
+<p id="tieElev"></p>
+</div></div>
+<h4>단위중량 · kN/m³</h4>
+<label>콘크리트<input id="gammaC" type="number" min="0" step="any" required></label>
+<label>토사<input id="gammaS" type="number" min="0" step="any" required></label>
+<label>그라우트<input id="gammaG" type="number" min="0" step="any" required></label>
+<select id="weight" aria-label="콘크리트 자중"><option value="off">콘크리트 자중 제외</option><option value="on">콘크리트 자중 포함</option></select>
+<p>토사·그라우트는 두께에 따라 자동 포함. 강판, 예제 상부 보 및 강재 자중 제외.</p>
+<select id="material" aria-label="판 재료"><option value="default">예제 판 재료</option><option value="steel">강판 · E 200 GPa</option></select><h4>지반 및 연결</h4>
+<select id="spring" aria-label="스프링"><option value="compression">압축 전용</option><option value="both">압축 + 인장</option><option value="tension">인장 전용</option></select>
+<label>앵커 4개 · 각 kN/m<input id="anchor" type="number" min="0" max="100000000" value="0" required step="any"></label>
+<select id="connection" aria-label="기둥 연결"><option value="point">중심점 연결</option><option value="H">H형 보 격자 · 단일 기둥</option></select>
+<p>앵커 0은 미사용 · MZ 0, FY +100, 앵커 100000으로 인발 시험 가능. H 격자는 300 × 400 mm 근사 모델.</p>
+<button id="draft" type="button">입력만 저장</button><button id="run">▶　해석 실행</button>
+<button type="button" id="save" disabled>입력 및 결과 JSON 저장</button>
+</form>
+<section>
+<div class="row"><h2>해석 결과</h2><span id="status" role="status"></span></div>
+<article>
+<div class="row"><h3>PyVista · VTK</h3><select id="mode"><option value="geometry">기초 입체 형상</option><option value="plan">2D PLAN · 평면도</option><option value="section">2D SECTION · 단면도</option><option value="pressure">접지압 등고선</option><option value="pm">RC Beam P–M 2D / 3D</option></select>
+<button id="turn">↻ 30°</button><button id="smaller">−</button><button id="actual">100%</button><button id="larger">+</button><button id="refresh">다시 그리기</button></div>
+<div id="drawingPanel" hidden><div class="row"><select id="direction"><option value="X">X 방향 단면</option><option value="Z">Z 방향 단면</option></select><label>절단 위치<input id="fraction" type="range" min="0" max="1000" value="500" step="1"></label><span id="station"></span><button id="centerCut">중앙</button><button id="columnCut">첫 기둥</button><button id="swap">평면 ↔ 단면</button></div><svg id="drawing" viewBox="0 0 900 540"></svg></div><div id="rc" hidden><p>독립 직사각형 단면 · mm, MPa · 공칭강도 · 압축 양수 · β₁ 0.85, εc 0.003, Es 200000 MPa 고정</p><div class="params" id="bars"></div></div>
+<p id="dimensions"></p><p id="elevations"></p><p id="notice"></p><img id="vtk" alt="VTK" hidden draggable="false" title="좌우 드래그 회전 · 휠 확대/축소"><div id="curves"></div>
+</article>
+<div id="output" hidden>
+<div id="cards"></div><p id="weights"></p>
+<article>
+<div class="row"><select id="metric" aria-label="결과 종류"><option>접지압 · kPa</option><option>침하 · mm</option><option>Plate Mx · kN·m/m</option><option>Plate My · kN·m/m</option><option>Plate Qx · kN/m</option><option>Plate Qy · kN/m</option></select>
+<button id="loads" aria-pressed="true">하중</button><button id="zoomOut">−</button><button id="zoomFit">100%</button><button id="zoomIn">+</button><button id="iso">3D</button><button id="top">평면</button></div>
+<div class="row" id="switches"></div>
+<svg id="scene" viewBox="0 0 760 390" aria-label="기초 해석 모델"></svg>
+<div id="loadText"></div><div id="legend"></div><p id="info"></p></article>
+<article>
+<div class="row"><h3>Plate SFD / BMD</h3><select id="cut"><option>X 방향 · 전체 Z 폭</option><option>Z 방향 · 전체 X 폭</option></select></div>
+<p>판 중심 국부 전단력 및 모멘트를 직교 폭으로 적분한 근사 단면력 · 점하중 위치에서 불연속이 완화될 수 있음</p>
+<div id="plots"></div></article>
+<article><h3>Support Reactions · Global</h3><p>힘 kN · 모멘트 kN·m · 절점 기준 · 아래 방향 반력은 음수</p><div class="scroll"><table id="reactions"></table></div></article>
+<article><div class="row"><h3>수치 검토</h3><span id="check"></span></div>
+<div id="selection" role="status"></div><p id="balance"></p><p id="detail"></p><div class="scroll"><table id="grid"></table></div></article>
+</div>
+<article><h3>강재 소성 · 단축 재료 시험</h3>
+<p>단조 하중 · 탄성 완전소성 · E 200000 MPa · FEM 결과와 독립된 계산</p>
+<label>항복강도 MPa<input type="number" id="yieldStress" value="355"></label>
+<label>총 변형률 %<input type="number" id="strain" value="5" step=".01"></label>
+<p id="strip"></p><p id="plastic"></p></article></section></main><dialog id="plateDialog"><div class="row"><h2 id="plateTitle"></h2><button id="closeDetail">닫기 ×</button></div><div id="inspection"></div></dialog><script src="viewer.js"></script><script src="tools.js"></script><script src="app.js"></script></html>

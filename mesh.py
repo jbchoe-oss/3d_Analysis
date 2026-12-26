@@ -7,6 +7,9 @@ import shapely as sh
 def outline(mat, shape):
     x,z = mat["X"],mat["Z"]
     kind = shape.get("type","rectangle")
+    if kind=="ring":
+        rings = annulus(mat,shape)
+        return sh.Polygon(rings[-1], [rings[0]])
     if set(shape)-{"type","vertices"}:
         raise ValueError("Unknown footprint option")
     if kind=="rectangle":
@@ -82,3 +85,28 @@ def weights(x,z):
     if min(tri)<=0:
         raise ValueError("Invalid quadrilateral")
     return tri,[(tri[i]+tri[(i+1)%4])/2 for i in range(4)]
+
+
+def annulus(mat, shape):
+    diameter = mat["X"]
+    inner = shape["inner"]
+    if diameter != mat["Z"] or not 0 < inner < diameter:
+        raise ValueError("링월 내경은 외경보다 작고 0보다 커야 합니다.")
+    n = 8 * max(4, math.ceil(math.pi * diameter / (8 * mat["mesh"])))
+    layers = 2 * math.ceil((diameter-inner)/(4*mat["mesh"]))
+    theta = np.arange(n)*2*math.pi/n
+    unit = np.column_stack((np.cos(theta), np.sin(theta)))
+    return diameter/2 + np.linspace(inner/2,diameter/2,layers+1)[:,None,None]*unit
+
+
+def ring_mesh(m, mat, shape):
+    rings = annulus(mat, shape)
+    prev = None
+    for points in rings:
+        row = [m.add_node(f"N{len(m.nodes)+1}",float(x),0,float(z)) for x,z in points]
+        if prev:
+            for i in range(len(row)):
+                m.add_quad(f"Q{len(m.quads)+1}",prev[i-1],row[i-1],row[i],prev[i],
+                           mat["thickness"],"concrete")
+        prev = row
+    return list(m.nodes.values())
