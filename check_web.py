@@ -12,6 +12,19 @@ def verify(page):
     return [float(x) for x in page.locator('strong').all_inner_texts()]
 
 
+def verify_results(page, nodes, supports):
+    page.wait_for_selector('#plots g.xtick text')
+    # Plotly overlays another SVG above its traces. It must stay transparent.
+    assert page.locator('#plots svg.main-svg').evaluate_all(
+        "els=>els.length>=2 && els.every(el=>getComputedStyle(el).backgroundImage==='none')")
+    for button, count in [('showDisplacements', nodes), ('showReactions', supports)]:
+        page.click('#'+button)
+        assert page.locator('#nodeTable tbody tr').count()==count
+        page.fill('#nodeFilter','N12')
+        assert 0 < page.locator('#nodeTable tbody tr:visible').count() < count
+        page.click('#closeDetail')
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
     page = browser.new_page(viewport={'width': 1310, 'height': 950})
@@ -19,6 +32,7 @@ with sync_playwright() as pw:
     page.on("pageerror", lambda error: errors.append(error))
     page.goto(os.getenv('WEB_URL','http://127.0.0.1:3000/'))
     pressure, contact, _, reaction = verify(page)
+    verify_results(page,290,289)
     assert page.locator("[data-load=MZ]").count() == 1
     page.click("[data-id=Q1]")
     assert page.locator("tr.active").count() == 4
@@ -152,6 +166,7 @@ with sync_playwright() as pw:
     page.locator('#drawing').screenshot(path='results/ties_section.png')
     page.goto(page.url.rstrip('/')+'/example')
     page.wait_for_selector('#stats:not(:empty)')
+    verify_results(page,231,221)
     page.click('#pressure')
     page.wait_for_selector('#scaleBar b')
     assert page.locator('#scaleBar b').count()==10

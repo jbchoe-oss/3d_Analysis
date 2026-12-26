@@ -271,6 +271,9 @@ def solve(data, combo):
     axes = {"members":{k:v.T()[:3,:3].tolist() for k,v in m.members.items()},
             "plates":{k:v.T()[:3,:3].tolist() for k,v in m.quads.items()}}
     return dict(axes=axes,summary=summary, foundation=evaluate(data, combo, nodes, summary), residual=residual.tolist(), springs=springs,
+                nodal_results={n.name: dict(xyz=[n.X,n.Y,n.Z],
+                    dofs=[getattr(n,d)["result"] for d in ("DX","DY","DZ","RX","RY","RZ")])
+                    for n in m.nodes.values()},
                 nodes=nodes, members=members, plates=plates, restraints=reactions,
                 mesh_dofs={n.name:[getattr(n,d)["result"] for d in ("DX","DY","DZ","RX","RY","RZ")]
                            for n in soil},

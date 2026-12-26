@@ -21,7 +21,10 @@ input,select{width:78px;padding:6px}select{width:102px}td,th{padding:5px;text-al
 <svg id="plan" viewBox="0 0 620 420"></svg><div class="row"><select id="dir"><option>X 단면</option><option>Z 단면</option></select><input type="range" id="cut" min="0" max="1000" value="167" style="width:40%"><span id="pos"></span></div>
 <svg id="section" viewBox="0 0 620 154"></svg></article>
 <article><div class="row"><h2>Three.js</h2><button id="png">PyVista PNG</button><button id="geo">3D 형상</button><button id="pressure">접지압</button><button id="rotate">↻ 30°</button><button id="plus">＋</button><button id="minus">−</button></div>
-<div class="row"><button id="showForces" type="button" disabled>전단력도 · 모멘트도 (SFD / BMD)</button><label>소수점 <select id="digits"><option >0</option><option >1</option><option selected>2</option><option >3</option><option >4</option><option >5</option><option >6</option></select></label></div>
+<div class="row"><button id="showForces" type="button" disabled>전단력도 · 모멘트도 (SFD / BMD)</button>
+<button type="button" id="showDisplacements" disabled>절점 변위 · Displacement</button>
+<button type="button" id="showReactions" disabled>지점 반력 · Support Reaction</button>
+<label>소수점 <select id="digits"><option >0</option><option >1</option><option selected>2</option><option >3</option><option >4</option><option >5</option><option >6</option></select></label></div>
 <div id="livePanel"><div class="row"><button id="fit3d">입체 맞춤</button><button id="top3d">평면</button><label><input type="checkbox" id="dots">절점 표시</label><label><input type="checkbox" id="meshEdges">Plate 경계</label></div>
 <div id="viewport"></div><div id="scaleBar"></div><small>왼쪽 회전 · 오른쪽 이동 · 휠 확대/축소 · 두 손가락 이동/확대</small><p id="edgeInfo"></p></div><img hidden id="photo" alt="모델 준비 중"><div id="stats"></div><p id="summary"></p><p id="hint">초기 예제에서 TG2 상단과 P2 TOC는 EL +0.300 m로 같습니다. 보 상단이 양쪽 TOC 중 낮은 쪽을 넘으면 해석을 중지합니다.</p></article></div>
 <article><h2>F1 · 기초 및 지반</h2><p>기초 좌표계 원점 (0, 0) · 길이 m · 하중 kN · 단위중량 kN/m³ · 강성 kN/m³</p><div id="base" class="row"></div></article>

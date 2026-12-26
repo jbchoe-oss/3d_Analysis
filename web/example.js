@@ -105,7 +105,7 @@ $('png').onclick=async()=>{
  }catch(e){if(token===epoch)$('warning').textContent=e.message}
 }
 function update(solve=false){
- $('showForces').disabled=true
+ setResultButtons(false)
  clearTimeout(timer)
  const token=++epoch
  $('livePanel').hidden=true;$('plots').replaceChildren()

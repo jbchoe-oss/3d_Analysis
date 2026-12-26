@@ -36,7 +36,7 @@ document.getElementById('showForces').onclick=()=>{
  $('plateDialog').scrollTop=0
 }
 function diagrams(){
- $('showForces').disabled=false
+ setResultButtons(true)
  const i=($('graphCut')||$('cut')).selectedIndex
  const rows=sectionRows(i)
  $('plots').innerHTML=plots(rows,i)
@@ -87,3 +87,50 @@ function inspectPlate(id){
  $('plateDialog').showModal()
 }
 document.getElementById('closeDetail').onclick=()=>$('plateDialog').close()
+
+function setResultButtons(enabled){
+ for(const key of ['showForces','showDisplacements','showReactions'])$(key).disabled=!enabled
+}
+function nodeResults(reactions){
+ const r=currentResults()
+ const entries=Object.entries(reactions?r.restraints:r.nodal_results)
+ const aliases=new Map()
+ for(const [key,id] of Object.entries(r.node_ids)){
+  if(!aliases.has(id))aliases.set(id,[])
+  aliases.get(id).push(key)
+ }
+ const components=reactions?['FX','FY','FZ','MX','MY','MZ']:['DX','DY','DZ','RX','RY','RZ']
+ const units=reactions?['kN','kN·m']:['mm','rad']
+ $('plateTitle').textContent=reactions?'지점 반력 · Support Reaction':'절점 변위 · Node Displacement'
+ $('inspection').innerHTML='<p>Global · +Y 위쪽 · 좌표 m · '+(reactions?'각 지점 기준 반력과 모멘트 · 지반 스프링 포함':'변위 mm · 회전 rad · 아래로 침하하면 DY 음수')+'</p>'+
+  '<div class="row"><label>절점 검색 <input id="nodeFilter" type="search" placeholder="번호 또는 이름"></label><span id="nodeCount"></span></div>'+
+  '<div class="scroll nodeScroll"><table id="nodeTable"><thead></thead><tbody></tbody></table></div>'
+ const table=$('nodeTable')
+ const header=table.tHead.insertRow()
+ for(const title of ['Node','X','Y','Z',...components.map((k,i)=>k+' ('+units[i<3?0:1]+')')]){
+  header.appendChild(document.createElement('th')).textContent=title
+ }
+ const fmt=v=>v!==0&&+v.toFixed(digits())===0?v.toExponential(digits()):v.toFixed(digits())
+ const rows=entries.map(([id,data])=>{
+  const tr=table.tBodies[0].insertRow()
+  const label=aliases.has(id)?id+' ('+aliases.get(id).join(', ')+')':id
+  const values=reactions?data.total:data.dofs.map((v,i)=>i<3?v*1000:v)
+  for(const v of [label,...data.xyz.map(fmt),...values.map(fmt)])tr.insertCell().textContent=v
+  return [label.toLowerCase(),tr]
+ })
+ const filter=$('nodeFilter')
+ filter.oninput=()=>{
+  let count=0
+  const query=filter.value.trim().toLowerCase()
+  for(const [name,tr] of rows){
+   tr.hidden=!name.includes(query)
+   if(!tr.hidden)count++
+  }
+  $('nodeCount').textContent=count+' / '+rows.length+'개'
+ }
+ filter.oninput()
+ $('plateDialog').showModal()
+ $('plateDialog').scrollTop=0
+}
+document.getElementById('showDisplacements').onclick=()=>nodeResults(false)
+document.getElementById('showReactions').onclick=()=>nodeResults(true)

@@ -7,7 +7,7 @@ input,select,button{font:inherit;border:1px solid #cad6e1;background:white;borde
 label{display:flex;align-items:center;justify-content:space-between;margin:6px 0}input{width:94px;text-align:right;padding:5px}h4{border-top:1px solid #e1eaf2;padding-top:12px;margin:13px 0 8px}
 button,select{cursor:pointer}form button,form select{width:100%}button:hover{background:#eef7fb}#run{background:#00796f;color:white;padding:12px;margin:16px 0 8px;border:0;font-weight:bold}button:disabled{opacity:.5}
 #cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}#cards div{padding:12px}strong{display:block;font-size:22px;color:#143451}
-article{margin-top:14px}#metric{margin-right:auto}svg{display:block;width:100%;max-height:440px;background:radial-gradient(ellipse,#f0f6fa,white);touch-action:none;cursor:grab}
+article{margin-top:14px}#metric{margin-right:auto}#scene,#drawing,#plan,#section{display:block;width:100%;max-height:440px;background:radial-gradient(ellipse,#f0f6fa,white);touch-action:none;cursor:grab}
 #legend{display:flex;align-items:center;justify-content:center;gap:10px;font-size:12px}i{height:9px;width:38%;border-radius:4px}
 #info{text-align:center;margin-bottom:0}.scroll{max-height:245px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;text-align:right}td,th{padding:8px;border-bottom:1px solid #edf1f6;white-space:nowrap}th{position:sticky;top:0;background:#eef5fa}#status,#check{color:#00796f;font-size:13px}
 @media(max-width:930px){#cards{grid-template-columns:1fr 1fr}main{grid-template-columns:260px 1fr}}
@@ -51,3 +51,11 @@ dialog::backdrop{background:#0d213d99}
 #columnPressure{background:#eef5fa;padding:10px;margin:10px 0}#columnPressure select{width:auto}#columnPressure summary{cursor:pointer}
 #meshEdges{width:auto}
 #showForces{background:#006c63;color:white;font-weight:700}#showForces:disabled{opacity:.55}
+
+#plateDialog .nodeScroll{max-height:58vh}
+#nodeTable tr:hover{background:#d8f3ec}
+#nodeTable td{text-align:right}
+#nodeTable td:first-child{text-align:left}
+#nodeFilter{width:180px}
+#plateDialog:has(#nodeTable){width:min(1200px,96vw)}
+#showReactions,#showDisplacements{color:#064e68;border-color:#82b1c1}
