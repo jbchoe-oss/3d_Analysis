@@ -51,16 +51,17 @@ def render(data, result, request):
             if result:
                 nodes = result["springs"]
                 idx = {s["node"]:i for i,s in enumerate(nodes)}
-                faces = [[4]+[idx[n] for n in q["nodes"]] for q in result["plates"].values()]
+                faces = [[3]+[idx[q["nodes"][i]] for i in tri] for q in result["plates"].values()
+                         for tri in ((0,1,2),(0,2,3))]
                 grid = pv.PolyData(np.array([[s["x"],0.,s["z"]] for s in nodes]),np.array(faces))
                 grid["q"] = np.array([s["pressure_kPa"] for s in nodes])
                 lo,hi = grid.get_data_range("q")
-                p.add_mesh(grid,scalars="q",lighting=False,cmap="jet",n_colors=12,
+                p.add_mesh(grid,scalars="q",lighting=False,cmap=["#26359d","#1867d1","#139be0","#16c6cd","#37c885","#a0d849","#f1dd41","#ffa031","#ee532b","#ba192f"],n_colors=10,
                            clim=(lo,hi) if hi-lo>1e-9 else (0,max(hi,1)),
                            interpolate_before_map=True,show_edges=request.get("edges",False),
-                           scalar_bar_args=dict(title="q (kPa)",n_labels=7,fmt="%.3f",width=.7,position_x=.15,height=.09,title_font_size=15,label_font_size=14))
+                           scalar_bar_args=dict(title="q (kPa)",n_labels=11,fmt="%.2f",width=.7,position_x=.15,height=.09,title_font_size=15,label_font_size=14))
                 if hi-lo>1e-7:
-                    lines=grid.contour(np.linspace(lo,hi,13)[1:-1],scalars="q")
+                    lines=grid.contour(np.linspace(lo,hi,11)[1:-1],scalars="q")
                     if lines.n_points:
                         p.add_mesh(lines,color="#344657",opacity=.55)
             else:

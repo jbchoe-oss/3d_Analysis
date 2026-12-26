@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id)
 let selectedPlate=null, showLoads=true
 let scaleFactor=1,angle=.62, plan=false
-const palette=['#3157af','#139ece','#30c6aa','#ebd85e','#f49245','#d34645']
+const palette=bands
 function draw(){
  if (!report) return
  const {params:p,model,result:{springs,plates}}=report
@@ -25,8 +25,8 @@ function draw(){
  }
  let html=''
  for(const {ns,id,value} of tiles){
-  const fill=palette[flat?2:Math.min(5,Math.floor(6*(value-lo)/(hi-lo)))]
-  html+='<polygon data-id="'+id+'" stroke="#243b5666" stroke-width=".7" fill="'+fill+'" points="'+ns.map(n=>point(n.x,0,n.z)).join(' ')+'"><title>'+id+' · '+value.toFixed(5)+'</title></polygon>'
+  const fill=palette[flat?2:Math.min(9,Math.floor(10*(value-lo)/(hi-lo)))]
+  html+='<polygon data-id="'+id+'" stroke="#243b5666" stroke-width=".7" fill="'+fill+'" points="'+ns.map(n=>point(n.x,0,n.z)).join(' ')+'"><title>'+id+' · '+value.toFixed(digits())+'</title></polygon>'
  }
  const ped=model.foundation_options.pedestal
  for(const [key,[a,b]] of Object.entries(model.members)){
@@ -89,7 +89,7 @@ function draw(){
    const [x,y]=point(...r.xyz)
    const [u,v]=point(...r.xyz.map((a,i)=>a+r.total[i]*40/(max*scale)))
    if(Math.hypot(u-x,v-y)>1) html+='<path stroke="#772eb4" stroke-width="1.8" marker-end="url(#reactionTip)" d="M'+(2*x-u)+' '+(2*y-v)+'L'+x+' '+y+'"/>'
-   if(Math.abs(r.total[1])>1e-6)html+=labelAt([x,y],r.total[1].toFixed(2),9,'#7224a1')
+   if(Math.abs(r.total[1])>1e-6)html+=labelAt([x,y],r.total[1].toFixed(digits()),9,'#7224a1')
   }
   html+='<defs><marker id="reactionTip" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto"><path fill="#772eb4" d="M0 0L5 2.5L0 5Z"/></marker></defs>'
  }
@@ -126,9 +126,9 @@ function draw(){
  const ids=new Set(tile?(m<2?tile.ns.map(n=>n.node):[tile.id]):[])
  const rows=$('grid').tBodies[0].rows
  for(const row of rows) row.classList.toggle('active',ids.has(row.cells[0].textContent))
- $('selection').textContent=tile?tile.id+'  ·  '+$('metric').selectedOptions[0].text+'  '+tile.value.toFixed(5)+'  ·  '+tile.ns.map(n=>n.node).join(', '):'판을 클릭하면 해당 수치가 표에 강조됩니다.'
+ $('selection').textContent=tile?tile.id+'  ·  '+$('metric').selectedOptions[0].text+'  '+tile.value.toFixed(digits())+'  ·  '+tile.ns.map(n=>n.node).join(', '):'판을 클릭하면 해당 수치가 표에 강조됩니다.'
  if(tile) $('scene').querySelector('[data-id="'+tile.id+'"]').classList.add('active')
- $('legend').innerHTML=lo.toFixed(4)+'<i style="background:'+(flat?palette[2]:'linear-gradient(to right,'+palette.join(',')+')')+'"></i>'+hi.toFixed(4)
+ $('legend').innerHTML=lo.toFixed(digits())+'<i style="background:'+(flat?palette[2]:'linear-gradient(to right,'+palette.join(',')+')')+'"></i>'+hi.toFixed(digits())
  $('info').textContent=tiles.length+' Plates · '+(m<2?'판별 4절점 평균 (상단 수치는 절점 기준)':'판 중심 국부축 값')+' · 드래그 회전'
 }
 $('scene').onpointerdown=e=>{

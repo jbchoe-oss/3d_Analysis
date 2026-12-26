@@ -3,7 +3,7 @@
 <header><a href="/example" style="color:white">06 · 혼합 단면 편집 예제 ↗</a><b>◈ &nbsp; 3D Analysis</b> <span>Foundation Analysis</span><small>검증판 &nbsp; / &nbsp; PyNite</small></header>
 <main><form id="inputs">
 <h2>모델 입력</h2>
-<select id="preset" aria-label="검증 예제"><option>01　중심 하중 · 강체 근사</option><option selected>02　편심 하중 · 들림</option><option>03　4기둥 골조</option><option>04　링월 · 표고 및 자중</option><option>05　Tie-Girder · 연결보</option></select>
+<select id="preset" aria-label="검증 예제"><option>01　중심 하중 · 강체 근사</option><option selected>02　편심 하중 · 강체 근사</option><option>03　4기둥 골조</option><option>04　링월 · 표고 및 자중</option><option>05　Tie-Girder · 연결보</option></select>
 <p id="note"></p>
 <button type="button" id="load">입력 JSON 열기</button><input id="file" type="file" accept=".json" hidden>
 <h4>기초 외곽</h4>
@@ -43,7 +43,7 @@
 <label>그라우트<input id="gammaG" type="number" min="0" step="any" required></label>
 <select id="weight" aria-label="콘크리트 자중"><option value="off">콘크리트 자중 제외</option><option value="on">콘크리트 자중 포함</option></select>
 <p>토사·그라우트는 두께에 따라 자동 포함. 강판, 예제 상부 보 및 강재 자중 제외.</p>
-<select id="material" aria-label="판 재료"><option value="default">예제 판 재료</option><option value="steel">강판 · E 200 GPa</option></select><h4>지반 및 연결</h4>
+<select id="material" aria-label="판 재료"><option value="default">예제 판 재료</option><option value="concrete">콘크리트 · E 30 GPa</option><option value="steel">강판 · E 200 GPa</option></select><h4>지반 및 연결</h4>
 <select id="spring" aria-label="스프링"><option value="compression">압축 전용</option><option value="both">압축 + 인장</option><option value="tension">인장 전용</option></select>
 <label>앵커 4개 · 각 kN/m<input id="anchor" type="number" min="0" max="100000000" value="0" required step="any"></label>
 <select id="connection" aria-label="기둥 연결"><option value="point">중심점 연결</option><option value="H">H형 보 격자 · 단일 기둥</option></select>
@@ -54,15 +54,17 @@
 <section>
 <div class="row"><h2>해석 결과</h2><span id="status" role="status"></span></div>
 <article>
-<div class="row"><h3>PyVista · VTK</h3><select id="mode"><option value="geometry">기초 입체 형상</option><option value="plan">2D PLAN · 평면도</option><option value="section">2D SECTION · 단면도</option><option value="pressure">접지압 등고선</option><option value="pm">RC Beam P–M 2D / 3D</option></select>
+<div class="row"><h3>3D View</h3><select id="mode"><option value="live">Three.js · 기초 입체 형상</option><option value="bearing">Three.js · 접지압</option><option value="geometry">PyVista · 기초 PNG</option><option value="plan">2D PLAN · 평면도</option><option value="section">2D SECTION · 단면도</option><option value="pressure">PyVista · 접지압 PNG</option><option value="pm">RC Beam P–M 2D / 3D</option></select>
 <button id="turn">↻ 30°</button><button id="smaller">−</button><button id="actual">100%</button><button id="larger">+</button><button id="refresh">다시 그리기</button></div>
 <div id="drawingPanel" hidden><div class="row"><select id="direction"><option value="X">X 방향 단면</option><option value="Z">Z 방향 단면</option></select><label>절단 위치<input id="fraction" type="range" min="0" max="1000" value="500" step="1"></label><span id="station"></span><button id="centerCut">중앙</button><button id="columnCut">첫 기둥</button><button id="swap">평면 ↔ 단면</button></div><svg id="drawing" viewBox="0 0 900 540"></svg></div><div id="rc" hidden><p>독립 직사각형 단면 · mm, MPa · 공칭강도 · 압축 양수 · β₁ 0.85, εc 0.003, Es 200000 MPa 고정</p><div class="params" id="bars"></div></div>
-<p id="dimensions"></p><p id="elevations"></p><p id="notice"></p><img id="vtk" alt="VTK" hidden draggable="false" title="좌우 드래그 회전 · 휠 확대/축소"><div id="curves"></div>
+<p id="dimensions"></p><p id="elevations"></p><p id="notice"></p><div class="row"><label>소수점 <select id="digits"><option >0</option><option >1</option><option selected>2</option><option >3</option><option >4</option><option >5</option><option >6</option></select></label></div>
+<div id="livePanel"><div class="row"><button id="fit3d">입체 맞춤</button><button id="top3d">평면</button><label><input type="checkbox" id="dots">절점 표시</label></div>
+<div id="viewport"></div><div id="scaleBar"></div><small>왼쪽 회전 · 오른쪽 이동 · 휠 확대/축소 · 두 손가락 이동/확대</small><p id="edgeInfo"></p></div><img id="vtk" alt="VTK" hidden draggable="false" title="좌우 드래그 회전 · 휠 확대/축소"><div id="curves"></div>
 </article>
 <div id="output" hidden>
 <div id="cards"></div><p id="weights"></p>
 <article>
-<div class="row"><select id="metric" aria-label="결과 종류"><option>접지압 · kPa</option><option>침하 · mm</option><option>Plate Mx · kN·m/m</option><option>Plate My · kN·m/m</option><option>Plate Qx · kN/m</option><option>Plate Qy · kN/m</option></select>
+<div class="row"><select id="metric" aria-label="결과 종류"><option>판 평균 접지압 · kPa</option><option>침하 · mm</option><option>Plate Mx · kN·m/m</option><option>Plate My · kN·m/m</option><option>Plate Qx · kN/m</option><option>Plate Qy · kN/m</option></select>
 <button id="loads" aria-pressed="true">하중</button><button id="zoomOut">−</button><button id="zoomFit">100%</button><button id="zoomIn">+</button><button id="iso">3D</button><button id="top">평면</button></div>
 <div class="row" id="switches"></div>
 <svg id="scene" viewBox="0 0 760 390" aria-label="기초 해석 모델"></svg>
@@ -79,4 +81,4 @@
 <p>단조 하중 · 탄성 완전소성 · E 200000 MPa · FEM 결과와 독립된 계산</p>
 <label>항복강도 MPa<input type="number" id="yieldStress" value="355"></label>
 <label>총 변형률 %<input type="number" id="strain" value="5" step=".01"></label>
-<p id="strip"></p><p id="plastic"></p></article></section></main><dialog id="plateDialog"><div class="row"><h2 id="plateTitle"></h2><button id="closeDetail">닫기 ×</button></div><div id="inspection"></div></dialog><script src="viewer.js"></script><script src="tools.js"></script><script src="app.js"></script></html>
+<p id="strip"></p><p id="plastic"></p></article></section></main><dialog id="plateDialog"><div class="row"><h2 id="plateTitle"></h2><button id="closeDetail">닫기 ×</button></div><div id="inspection"></div></dialog><script src="/three.min.js"></script><script src="/realtime.js"></script><script src="/plotly.min.js"></script><script src="/charts.js"></script><script src="viewer.js"></script><script src="tools.js"></script><script src="app.js"></script></html>

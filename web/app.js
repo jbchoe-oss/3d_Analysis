@@ -1,5 +1,5 @@
 const groups = [
- ['기초 형상 · m',{X:['폭 X',4],Z:['길이 Z',4],thickness:['두께',.6],height:['기둥 높이',3],mesh:['목표 요소 크기',.25]}],
+ ['기초 형상 · m',{X:['폭 X',4],Z:['길이 Z',4],thickness:['두께',.6],height:['기둥 높이',3],minMesh:['최소 목표 크기 ≥ 0.2',.2],mesh:['목표 요소 크기',.25]}],
  ['지반',{ks:['지반반력계수 kN/m³',30000],allowable:['허용지내력 kPa',25]}],
  ['기둥 상단별 하중',{FY:['FY ↓ 음수 · kN',-100],FX:['FX · kN',0],MZ:['MZ · kN·m',120]}]
 ]
@@ -46,21 +46,9 @@ async function run(){
   if(!response.ok)throw Error(data.error)
   selectedPlate=null
   report={params,...data}
-  const s=data.result.summary
-  $('cards').innerHTML=[['최대 접지압 · kPa',s.max_kPa],['접촉률 · %',s.contact_pct],['최대 침하 · mm',s.max_settlement_mm],['연직반력 · kN',s.reaction_kN+s.fixed_vertical_kN]].map(([label,v])=>'<div>'+label+'<strong>'+v.toFixed(3)+'</strong></div>').join('')
-  $('check').textContent=s.max_kPa<=params.allowable?'허용지내력 이내':'허용지내력 초과'
-  if(params.spring==='tension'||!s.contact_m2) $('check').textContent='압축 접촉 없음 · 지내력 판정 제외'
-  $('check').style.color=s.max_kPa<=params.allowable?'#00796f':'#ba4022'
-  $('detail').textContent='최소 접지압 '+s.min_kPa.toFixed(3)+' kPa　접촉 '+s.contact_m2.toFixed(3)+' m²　들림 '+s.uplift_m2.toFixed(3)+' m²'+(previous==null?'':'　직전 대비 최대 접지압 변화 '+(s.max_kPa-previous).toFixed(3)+' kPa')
-  const w=data.model.foundation_options.weights
-  const extra=Object.values(w).reduce((a,b)=>a+b,0)
-  $('weights').textContent='자중 kN · 기초판 '+w.slab.toFixed(3)+' / 페데스탈 '+w.pedestal.toFixed(3)+' / 토사 '+w.soil.toFixed(3)+' / 그라우트 '+w.grout.toFixed(3)+' / 연결보 '+(w.girder||0).toFixed(3)+' · 합계 '+extra.toFixed(3)
-  const applied=extra-params.FY*(params.layout==='single'?1:4)
-  const total=s.reaction_kN+s.fixed_vertical_kN
-  const error=Math.abs(applied-total)
-  $('balance').textContent='연직 평형 '+(error<=1e-6*Math.max(1,Math.abs(applied))?'일치':'확인 필요')+
-   ' · 하중 '+applied.toFixed(3)+' kN · 총 반력 '+total.toFixed(3)+' kN · 오차 '+error.toExponential(2)+' kN'
-  previous=s.max_kPa
+  displayReport()
+
+  previous=data.result.summary.max_kPa
   render()
   results()
   preview(true)
@@ -75,7 +63,7 @@ function render(){
  const m=$('metric').selectedIndex
  const cols=m<2?['Node','X (m)','Z (m)','접지압 (kPa)','침하 (mm)','Ry (kN)']:['Plate','Mx','My','Mxy','Qx','Qy']
  const rows=m<2?springs.map(s=>[s.node,s.x,s.z,s.pressure_kPa,s.settlement_mm,s.reaction_kN[1]]):Object.entries(plates).map(([k,p])=>[k,...p.moment,...p.shear])
- $('grid').innerHTML='<thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+rows.map(([key,...vals])=>'<tr><td>'+key+'</td>'+vals.map(v=>'<td>'+v.toFixed(4)+'</td>').join('')+'</tr>').join('')+'</tbody>'
+ $('grid').innerHTML='<thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+rows.map(([key,...vals])=>'<tr><td>'+key+'</td>'+vals.map(v=>'<td>'+v.toFixed(digits())+'</td>').join('')+'</tr>').join('')+'</tbody>'
  draw()
 }
 $('metric').onchange=render
@@ -134,10 +122,11 @@ $('file').onchange=async()=>{
   if(file.size>10000000) throw Error()
   const data=JSON.parse(await file.text())
   const p=data.params
+  if(p&&p.minMesh===undefined)p.minMesh=.2
   if(data.schema!==schema || Object.entries(units).some(([k,v])=>data.units[k]!==v)
     || !['single','frame'].includes(p.layout) || keys.some(k=>!Number.isFinite(p[k]))
     || Object.keys(p).some(k=>![...keys,"layout",...Object.keys(defaults)].includes(k))
-    || !["steel","default"].includes(p.material??"default") || !Number.isFinite(p.anchor??0) || !["point","H"].includes(p.connection??"point") || !["compression","both","tension"].includes(p.spring??"compression")) throw Error()
+    || !["steel","default","concrete"].includes(p.material??"default") || !Number.isFinite(p.anchor??0) || !["point","H"].includes(p.connection??"point") || !["compression","both","tension"].includes(p.spring??"compression")) throw Error()
   $('preset').selectedIndex=p.layout==='frame'?(p.ties==='custom'?4:p.footprint==='ring'?3:2):p.MZ===0?0:1
   reset(p)
  }catch{
@@ -145,3 +134,25 @@ $('file').onchange=async()=>{
  }
 }
 reset()
+
+function currentResults(){return report.result}
+$('digits').onchange=()=>{
+ if(!$('output').hidden){displayReport();render();results();plastic()}
+ redraw()
+}
+function displayReport(){
+ const data=report,params=data.params,s=data.result.summary
+  $('cards').innerHTML=[['최대 접지압 · kPa',s.max_kPa],['접촉률 · %',s.contact_pct],['최대 침하 · mm',s.max_settlement_mm],['연직반력 · kN',s.reaction_kN+s.fixed_vertical_kN]].map(([label,v])=>'<div>'+label+'<strong>'+v.toFixed(digits())+'</strong></div>').join('')
+  $('check').textContent=s.max_kPa<=params.allowable?'허용지내력 이내':'허용지내력 초과'
+  if(params.spring==='tension'||!s.contact_m2) $('check').textContent='압축 접촉 없음 · 지내력 판정 제외'
+  $('check').style.color=s.max_kPa<=params.allowable?'#00796f':'#ba4022'
+  $('detail').textContent='최소 접지압 '+s.min_kPa.toFixed(digits())+' kPa　접촉 '+s.contact_m2.toFixed(digits())+' m²　들림 '+s.uplift_m2.toFixed(digits())+' m²'+(previous==null?'':'　직전 대비 최대 접지압 변화 '+(s.max_kPa-previous).toFixed(digits())+' kPa')
+  const w=data.model.foundation_options.weights
+  const extra=Object.values(w).reduce((a,b)=>a+b,0)
+  $('weights').textContent='자중 kN · 기초판 '+w.slab.toFixed(digits())+' / 페데스탈 '+w.pedestal.toFixed(digits())+' / 토사 '+w.soil.toFixed(digits())+' / 그라우트 '+w.grout.toFixed(digits())+' / 연결보 '+(w.girder||0).toFixed(digits())+' · 합계 '+extra.toFixed(digits())
+  const applied=extra-params.FY*(params.layout==='single'?1:4)
+  const total=s.reaction_kN+s.fixed_vertical_kN
+  const error=Math.abs(applied-total)
+  $('balance').textContent='연직 평형 '+(error<=1e-6*Math.max(1,Math.abs(applied))?'일치':'확인 필요')+
+   ' · 하중 '+applied.toFixed(digits())+' kN · 총 반력 '+total.toFixed(digits())+' kN · 오차 '+error.toExponential(2)+' kN'
+}

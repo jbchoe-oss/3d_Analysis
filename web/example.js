@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id)
 const choices={rectangle:'사각',circle:'원형',octagon:'팔각',polygon:'비정형'}
 let p,source,layout,result,epoch=0,timer,view='geometry',angle=35,zoom=1
-const f=n=>n.toFixed(3)
+const f=n=>n.toFixed(digits())
 const el=n=>(n>=0?'+':'')+f(n)
 const elem=tag=>document.createElement(tag)
 function button(title,action){
@@ -34,8 +34,9 @@ function next(rows,prefix){
 }
 function change(){tables();update()}
 function tables(){
+ p.minMesh??=.2
  $('base').replaceChildren()
- for(const [k,name] of Object.entries({shape:'형상',X:'폭 X',Z:'길이 Z',t:'두께',mesh:'메시',ground:'Ground EL',soil:'토피',grout:'그라우트',ks:'ks',gc:'콘크리트',gs:'토사',gg:'그라우트 γ',boundary:'꼭짓점 X,Z'})){
+ for(const [k,name] of Object.entries({shape:'형상',X:'폭 X',Z:'길이 Z',t:'두께',minMesh:'최소 목표 ≥ 0.2',mesh:'메시',ground:'Ground EL',soil:'토피',grout:'그라우트',ks:'ks',gc:'콘크리트',gs:'토사',gg:'그라우트 γ',boundary:'꼭짓점 X,Z'})){
   if(k==='boundary'&&p.shape!=='polygon')continue
   const label=elem('label');label.append(name,field(p,k,k==='shape'?choices:null));$('base').append(label)
  }
@@ -89,19 +90,27 @@ async function api(body,endpoint='view'){
  return data
 }
 let renderId=0
-async function photo(){
+function currentResults(){return result.result}
+function photo(){
+ if(!layout)return
+ renderId++;$('photo').hidden=true;$('livePanel').hidden=false
+ try{live().show(layout,result?.result,view==='pressure',p.minMesh)}
+ catch(e){$('livePanel').hidden=true;$('warning').textContent='Three.js 오류 · PyVista PNG를 선택하세요. '+e.message}
+}
+$('png').onclick=async()=>{
  const id=++renderId,token=epoch
  try{
   const data=await api({mode:view,params:p,angle,zoom})
-  if(token===epoch&&id===renderId)$('photo').src='data:image/png;base64,'+data.png
+  if(token===epoch&&id===renderId){$('photo').hidden=false;$('photo').src='data:image/png;base64,'+data.png}
  }catch(e){if(token===epoch)$('warning').textContent=e.message}
 }
 function update(solve=false){
  clearTimeout(timer)
  const token=++epoch
+ $('livePanel').hidden=true;$('plots').replaceChildren()
  view='geometry';result=null;layout=null
  for(const k of ['plan','section','stats','summary','warning'])$(k).replaceChildren()
- $('photo').removeAttribute('src');$('export').disabled=true
+ $('photo').hidden=true;$('photo').removeAttribute('src');$('export').disabled=true
  for(const r of [...p.columns,...p.beams])$(r.id).querySelector('.elevation').textContent=el(r.tog!==undefined?r.tog-p.grout:p.ground+r.el)
  $('status').textContent=solve?'해석 중…':'입력 변경 · 재해석 필요'
  timer=setTimeout(async()=>{
@@ -112,14 +121,17 @@ function update(solve=false){
    if(!solve)return
    const report=await api(p,'analyze')
    if(token!==epoch)return
-   result=report
+   result=report;photo();diagrams();summary()
+   $('status').textContent='해석 완료';$('export').disabled=false
+  }catch(e){if(token===epoch){$('status').textContent='입력·해석 확인 필요';$('warning').textContent=e.message}}
+ },250)
+}
+$('digits').onchange=()=>{if(result){summary();diagrams()}draw();photo()}
+function summary(){
    const s=result.result.summary,w=result.model.foundation_options.weights
    const total=Object.values(w).reduce((a,b)=>a+b,0)-p.columns.reduce((a,c)=>a+c.fy,0)
    $('stats').textContent='접지압 '+f(s.min_kPa)+' ~ '+f(s.max_kPa)+' kPa　최대 침하 '+f(s.max_settlement_mm)+' mm'
    $('summary').textContent='총 하중 '+f(total)+' kN · 총 반력 '+f(s.reaction_kN)+' kN · 접촉률 '+f(s.contact_pct)+'% · 판 '+Object.keys(result.result.plates).length+'개'
-   $('status').textContent='해석 완료';$('export').disabled=false
-  }catch(e){if(token===epoch){$('warning').textContent=e.message;$('status').textContent='입력 확인'}}
- },solve?0:250)
 }
 function draw(){
  if(!layout)return
@@ -181,9 +193,9 @@ $('dir').onchange=draw;$('cut').oninput=draw
 $('solve').onclick=()=>update(true)
 $('geo').onclick=()=>{view='geometry';photo()}
 $('pressure').onclick=()=>{if(result){view='pressure';photo()}else $('warning').textContent='수정한 모델을 먼저 해석하세요.'}
-$('rotate').onclick=()=>{view='geometry';angle+=30;photo()}
-$('plus').onclick=()=>{zoom=Math.min(4,zoom*1.25);photo()}
-$('minus').onclick=()=>{zoom=Math.max(.5,zoom*.8);photo()}
+$('rotate').onclick=()=>{live().turn()}
+$('plus').onclick=()=>{live().scale(1.25)}
+$('minus').onclick=()=>{live().scale(.8)}
 function save(name,data){
  const a=elem('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
  a.download=name+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
@@ -204,3 +216,4 @@ $('file').onchange=async()=>{
 }
 $('reset').onclick=()=>{p=structuredClone(source);zoom=1;angle=35;tables();update(true)}
 fetch('/example.json').then(r=>r.json()).then(data=>{source=data;$('reset').click()})
+$('graphCut').onchange=()=>{if(result)diagrams()}

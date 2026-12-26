@@ -31,13 +31,23 @@ with sync_playwright() as pw:
     page.click("#loads")
     page.select_option("#metric", index=0)
     assert abs(contact - 60.358) < .01 and reaction == 100
-    page.wait_for_function("document.querySelector('#vtk').naturalWidth>0")
+    page.wait_for_selector('#viewport canvas')
+    assert page.input_value('#digits')=='2'
+    page.check('#dots')
+    page.select_option('#mode','bearing')
+    page.wait_for_selector('#scaleBar b')
+    assert page.locator('#scaleBar b').count()==10
+    page.locator('#viewport canvas').click()
+    page.wait_for_selector('#plateDialog')
+    page.click('#closeDetail')
+    page.select_option('#digits','3')
+    assert len(page.locator('strong').first.inner_text().split('.')[1])==3
     for mode in ('geometry','pressure','pm'):
         page.select_option('#mode',mode)
         page.wait_for_function("!document.querySelector('#vtk').hidden && document.querySelector('#vtk').naturalWidth>0")
         page.locator('article').first.screenshot(path=f'results/{mode}.png')
-    assert page.locator('#curves svg').count()==2
-    assert page.locator('#plots svg').count()==2
+    assert page.locator('#curves .js-plotly-plot').count()==2
+    assert page.locator('#plots .js-plotly-plot').count()==2
     page.select_option('#cut',index=1)
     for key in ('beamAxes','plateAxes','nodeIDs','plateIDs','rxns'):
         page.check('#'+key)
@@ -113,7 +123,10 @@ with sync_playwright() as pw:
     page.click('#zoomIn')
     page.click('#top')
     page.click('[data-id="Q5"]')
-    assert page.locator('#inspection svg').count()==4
+    page.wait_for_function("document.querySelectorAll('#inspection .js-plotly-plot').length===4")
+    for plot in page.locator('#inspection .chart').all():
+        for axis in ('x','y'):
+            assert plot.locator(f'g.{axis}tick text').count()==11
     page.locator('#plateDialog').screenshot(path='results/detail.png')
     page.click('#closeDetail')
     page.select_option('#ties','custom')
@@ -134,5 +147,13 @@ with sync_playwright() as pw:
     page.wait_for_selector('#drawing text')
     assert 'C1' in page.text_content('#drawing')
     page.locator('#drawing').screenshot(path='results/ties_section.png')
+    page.goto(page.url.rstrip('/')+'/example')
+    page.wait_for_selector('#stats:not(:empty)')
+    page.click('#pressure')
+    page.wait_for_selector('#scaleBar b')
+    assert page.locator('#scaleBar b').count()==10
+    page.select_option('#graphCut',index=1)
+    page.wait_for_selector('#plots .js-plotly-plot')
+    assert page.evaluate("document.querySelector('#plots .js-plotly-plot').layout.yaxis.tickvals.length")==11
     assert not errors, errors
     browser.close()

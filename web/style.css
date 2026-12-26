@@ -37,3 +37,15 @@ dialog::backdrop{background:#0d213d99}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
 #fraction{width:150px}#drawing{cursor:default;touch-action:auto}#drawing text{paint-order:stroke;stroke:#ffffff77;stroke-width:1px}
 #pairs{display:grid;grid-template-columns:1fr 1fr;gap:5px}#pairs label{justify-content:flex-start;gap:5px}#pairs input{width:auto}
+#viewport{height:clamp(320px,50vh,600px);position:relative;overflow:hidden}
+#viewport canvas{width:100%;height:100%;cursor:grab;display:block}
+#viewport canvas:active{cursor:grabbing}
+#viewport span{position:absolute;pointer-events:none;transform:translate(-50%,-50%);font:bold 12px monospace;background:#ffffffce;color:#154665;padding:2px}
+#scaleBar{display:flex;flex-wrap:wrap;gap:8px;font:12px monospace;margin:10px 0}
+#scaleBar i{display:inline-block;width:16px;height:10px;margin-right:4px}
+#digits{width:64px}
+#dots{width:auto}
+[hidden]{display:none!important}
+.compass{position:absolute;left:6px;bottom:6px;width:90px;font:bold 13px system-ui;pointer-events:none;background:#ffffffbc;border-radius:50%}
+.chart{min-width:0}
+#columnPressure{background:#eef5fa;padding:10px;margin:10px 0}#columnPressure select{width:auto}#columnPressure summary{cursor:pointer}
