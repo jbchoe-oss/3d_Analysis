@@ -71,7 +71,22 @@ def render(data, result, request):
                 p.add_mesh(base,color="#b8c9dc",split_sharp_edges=True)
                 p.add_mesh(base.extract_feature_edges(feature_angle=35),color="#385274")
                 pedestal=data["foundation_options"].get("pedestal")
-                if "Weba" in data["members"]:
+                options=data["foundation_options"]
+                if "posts" in options:
+                    for name,post in options["posts"].items():
+                        profile=sh.Polygon(post["loop"])
+                        p.add_mesh(solid(profile,post["h"]),color="#217789",split_sharp_edges=True)
+                        if options["levels"]["grout"]:
+                            cap=solid(profile,options["levels"]["grout"])
+                            cap.translate((0,post["h"],0),inplace=True)
+                            p.add_mesh(cap,color="#ec9e36")
+                        p.add_point_labels([(profile.centroid.x,post["h"]+.08,profile.centroid.y)],
+                          [f"{name}  {post['tog']:+.2f}"],font_size=16,always_visible=True,show_points=False)
+                    for beam in options["girders"].values():
+                        body=solid(sh.Polygon(beam["loop"]),beam["depth"])
+                        body.translate((0,beam["bottom"],0),inplace=True)
+                        p.add_mesh(body,color="#516ea4",split_sharp_edges=True)
+                elif "Weba" in data["members"]:
                     cx,cz=x/2,z/2
                     height=data["nodes"]["j"][1]
                     for dz in (-.2,.2):
@@ -112,7 +127,7 @@ def render(data, result, request):
                             grout.translate((0,levels["height"],0),inplace=True)
                             p.add_mesh(grout,color="#ea9437")
                     if levels["showLevels"]=="on":
-                        marks=[("TOG",levels["tog"],"#be610a"),("GROUND",levels["ground"],"#865731"),
+                        marks=[("MAX TOG" if "posts" in options else "TOG",levels["tog"],"#be610a"),("GROUND",levels["ground"],"#865731"),
                                ("MAT TOP",levels["top"],"#243f62"),("MAT BOTTOM",levels["bottom"],"#243f62")]
                         if "ties" in data["foundation_options"]:
                             marks.append(("TIE TOP",data["foundation_options"]["ties"]["top"],"#394f87"))

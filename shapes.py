@@ -120,6 +120,10 @@ def dead_loads(m,data):
     w=opts["weights"]
     ped=opts.get("pedestal",{})
     exclusions=[]
+    for key,post in opts.get("posts",{}).items():
+        exclusions.append(sh.Polygon(post["loop"]))
+        yield m.nodes["frame_"+key+"T"],post["weight"]
+    displaced=[(sh.from_wkt(g["fill"]),g["displaced"]) for g in opts.get("girders",{}).values() if g["displaced"]]
     for key in ped.get("members",[]):
         a,b=data["members"][key]
         x,_,z=data["nodes"][a]
@@ -145,6 +149,7 @@ def dead_loads(m,data):
             if cut.area<=1e-14:
                 continue
             patches=[(cut,opts["soil_pressure"])]
+            patches.extend((cut.intersection(poly),-load) for poly,load in displaced)
             if ties.get("displaced"):
                 patches.append((cut.intersection(buried),-ties["displaced"]))
             for patch,intensity in patches:
@@ -221,7 +226,7 @@ def tie_girders(data, settings):
     bottom=top-depth
     if not (.05<=width<=3 and .05<=depth<=3 and bottom>=levels["top"]-1e-9
             and top<=levels["tog"]-levels["grout"]+1e-9):
-        raise ValueError("보 폭·깊이 0.05~3 m, 기초 상단과 페데스탈 상단 사이에 배치하세요.")
+        raise ValueError("보 폭·깊이 0.05~3 m, 보 상단은 양쪽 페데스탈 TOC 이하, 보 하단은 기초 상단 이상이어야 합니다.")
     y=(top+bottom)/2-levels["top"]
     nodes=data["nodes"]
     ties=opts["ties"]=dict(width=width,depth=depth,top=top,bottom=bottom,beams={},upper={})

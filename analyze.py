@@ -124,7 +124,11 @@ def build(data):
             raise ValueError("Zero length or duplicate member")
         edges.add(edge)
         roll = number(beta.get(name,0))
-        if name in ties.get("beams",{}):
+        if name in options.get("sections",{}):
+            area,iy,iz,j,angle=options["sections"][name]
+            m.add_section("S"+name,area,iy,iz,j)
+            m.add_member(name,ids[a],ids[b],"frame","S"+name,rotation=angle)
+        elif name in ties.get("beams",{}):
             m.add_member(name,ids[a],ids[b],"pedestal","tie")
         elif pedestal and (name in pedestal["members"] or name in [k+"U" for k in ties.get("upper",{})]):
             m.add_member(name,ids[a],ids[b],"pedestal","pedestal",rotation=pedestal["roll"]+roll)

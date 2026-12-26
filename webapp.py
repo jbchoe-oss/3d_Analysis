@@ -12,7 +12,7 @@ from pathlib import Path
 from analyze import solve
 
 ROOT = Path(__file__).resolve().parent
-ASSETS = {"/tools.js": ("tools.js", "text/javascript"), "/viewer.js": ("viewer.js", "text/javascript"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+ASSETS = {"/example": ("example.html","text/html"), "/example.js": ("example.js","text/javascript"), "/example.json": ("example.json","application/json"), "/tools.js": ("tools.js", "text/javascript"), "/viewer.js": ("viewer.js", "text/javascript"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
 LOCK = threading.Lock()
 BOUNDS = dict(X=(1, 12), Z=(1, 12), height=(.001, 10), thickness=(.006, 3),
@@ -32,6 +32,9 @@ def analyze(payload):
 def model(params):
     if not isinstance(params, dict):
         raise ValueError("Invalid parameters")
+    if params.get("layout")=="mixed":
+        from mixed import build_example
+        return build_example(params)
     params = params.copy()
     settings={k:params.pop(k) for k in ("ties","links","tieWidth","tieDepth","tieOffset") if k in params}
     levels={k:params.pop(k) for k in ("ground","tog","soilHeight","water","grout","gammaC","gammaS","gammaG","weight","showLevels","showWater") if k in params}
@@ -129,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(415)
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 4096:
+            if not 0 < size <= 24576:
                 return self.send_error(413)
             body = json.loads(self.rfile.read(size))
             if self.path.endswith("/view"):
@@ -137,6 +140,12 @@ class Handler(BaseHTTPRequestHandler):
                 if mode in ("plan","section"):
                     from shapes import drawing
                     return self.send(200,drawing(model(body["params"]),body))
+                if mode=="layout":
+                    data=model(body["params"])
+                    opts=data["foundation_options"]
+                    from mesh import outline
+                    return self.send(200,dict(posts=opts["posts"],girders=opts["girders"],levels=opts["levels"],
+                        loop=list(outline(data["mat"],data["shape"]).exterior.coords)))
                 if mode=="geometry":
                     data, result = model(body["params"]), None
                 elif mode=="pm":

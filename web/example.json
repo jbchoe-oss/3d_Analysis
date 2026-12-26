@@ -1,0 +1,10 @@
+{"layout":"mixed","shape":"rectangle","X":8,"Z":6,"t":0.6,"mesh":0.5,"boundary":"0,0;8,0;8,6;0,6","ground":0,"soil":1,"grout":0,"gc":24,"gs":18,"gg":22,"ks":30000,
+"columns":[
+{"id":"P1","shape":"rectangle","x":1,"z":1,"b":0.6,"d":0.8,"angle":0,"tog":0.3,"fy":-350},
+{"id":"P2","shape":"circle","x":7,"z":1,"b":0.8,"d":0.8,"angle":0,"tog":0.3,"fy":-300},
+{"id":"P3","shape":"octagon","x":7,"z":5,"b":1,"d":1,"angle":45,"tog":0.5,"fy":-400},
+{"id":"P4","shape":"rectangle","x":1,"z":5,"b":0.7,"d":0.7,"angle":0,"tog":0.5,"fy":-250}],
+"beams":[
+{"id":"TG1","start":"P1","end":"P2","b":0.3,"d":0.6,"el":0.2},
+{"id":"TG2","start":"P2","end":"P3","b":0.4,"d":0.7,"el":0.3},
+{"id":"TG3","start":"P3","end":"P4","b":0.3,"d":0.6,"el":0.2}]}
