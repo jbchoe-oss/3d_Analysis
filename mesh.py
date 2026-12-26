@@ -110,3 +110,19 @@ def ring_mesh(m, mat, shape):
                            mat["thickness"],"concrete")
         prev = row
     return list(m.nodes.values())
+
+
+def validate_plates(cells):
+    """Validate open XZ corner lists before assigning soil springs."""
+    faces = []
+    for name, vertices in cells:
+        if len(vertices) not in (3, 4):
+            raise ValueError(f"{name}: Plate는 삼각형 또는 사각형만 허용합니다.")
+        # A strictly convex face has one hull vertex per distinct corner.
+        face = sh.Polygon(vertices)
+        if (not face.is_valid or face.area <= 0 or
+                len(face.convex_hull.exterior.coords) != len(vertices) + 1):
+            raise ValueError(f"{name}: 중복·일직선·오목·교차 절점을 확인하세요.")
+        faces.append(face)
+    if not faces or not sh.coverage_is_valid(faces):
+        raise ValueError("Plate 겹침 또는 인접 요소의 공통 변 절점 불일치")

@@ -138,6 +138,10 @@ def build(data):
             m.add_member(name, ids[a], ids[b], "frame", "section",rotation=roll)
     if not edges or set.union(set(), *edges) != set(ids):
         raise ValueError("Unused frame node or empty frame")
+    mesher.validate_plates(
+        (key, [(n.X, n.Z) for n in (q.i_node, q.j_node, q.m_node, q.n_node)])
+        for key, q in m.quads.items()
+    )
     # Sum the contributions on each side of a material boundary separately.
     parts = {n.name: [] for n in soil}
     for q in m.quads.values():

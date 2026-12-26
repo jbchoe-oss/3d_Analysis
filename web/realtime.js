@@ -21,7 +21,7 @@ function makeScene(){
  const scene=new T.Scene(),group=new T.Group(),sun=new T.DirectionalLight(0xffffff,2)
  sun.position.set(4,10,6)
  scene.add(group,sun,new T.HemisphereLight(0xffffff,0xc7dcff,1.8))
- let span=5,center=new T.Vector3(),lastMode,points,surface,ids,down
+ let span=5,center=new T.Vector3(),lastMode,points,wire,surface,ids,down
  // Camera orientation stays readable even when the model origin is off-screen.
  const compass=document.createElement('div')
  compass.className='compass';box.append(compass)
@@ -122,6 +122,7 @@ function makeScene(){
  function show(d,r,isPressure,minMesh){
   const info=document.getElementById('edgeInfo')
   info.textContent=''
+  const segments=[],seen=new Set()
   if(r){
    const nodes=new Map(r.springs.map(n=>[n.node,n]))
    let shortest=Infinity,count=0
@@ -129,17 +130,22 @@ function makeScene(){
     const loop=plate.nodes.map(id=>nodes.get(id))
     const length=Math.min(...loop.map(({x,z},i)=>{
      const b=loop[(i+1)%loop.length]
+     const key=[loop[i].node,b.node].sort().join('/')
+     if(!seen.has(key)){
+      seen.add(key)
+      segments.push(x,.001,z,b.x,.001,b.z)
+     }
      return Math.hypot(x-b.x,z-b.z)
     }))
     shortest=Math.min(shortest,length)
     if(length<minMesh-1e-8)count++
    }
    info.style.color=count?'#a23e18':'#345573'
-   info.textContent='Plate 최단 변 '+shortest.toFixed(digits())+' m'+(count?' · 주의: 경계·접합부 분할 등으로 최소 목표 미만 '+count+'개':'')
+   info.textContent='4절점 사각형 '+Object.keys(r.plates).length+'개 · 최단 변 '+shortest.toFixed(digits())+' m'+(count?' · 주의: 경계·접합부 분할 등으로 최소 목표 미만 '+count+'개':'')
   }
   group.traverse(o=>{o.geometry?.dispose();o.material?.dispose()})
   group.clear();box.querySelectorAll('span').forEach(e=>e.remove())
-  legend.replaceChildren();surface=points=null
+  legend.replaceChildren();surface=points=wire=null
   const l=d.levels,loop=d.loop||d.loops[0]
   columnReadout(isPressure?r.springs:null)
   if(isPressure)pressure(r)
@@ -176,14 +182,22 @@ function makeScene(){
   if(r){
    const g=new T.BufferGeometry().setFromPoints(r.springs.map(n=>new T.Vector3(n.x,.002,n.z)))
    points=new T.Points(g,new T.PointsMaterial({color:0x102039,size:4,sizeAttenuation:false}))
-   group.add(points)
+   const lines=new T.BufferGeometry()
+   lines.setAttribute('position',new T.Float32BufferAttribute(segments,3))
+   wire=new T.LineSegments(lines,new T.LineBasicMaterial({color:0x243b56}))
+   group.add(points,wire)
   }
   dots()
   if(lastMode!==isPressure||!center.equals(previousCenter))fit(isPressure)
   else resize()
   lastMode=isPressure
  }
- function dots(){if(points)points.visible=document.getElementById('dots').checked;paint()}
+ function dots(){
+  if(points)points.visible=document.getElementById('dots').checked
+  if(wire)wire.visible=document.getElementById('meshEdges').checked
+  paint()
+ }
+ document.getElementById('meshEdges').onchange=dots
  document.getElementById('dots').onchange=dots
  canvas.onpointerdown=e=>down=[e.clientX,e.clientY]
  canvas.onclick=e=>{

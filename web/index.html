@@ -57,8 +57,8 @@
 <div class="row"><h3>3D View</h3><select id="mode"><option value="live">Three.js · 기초 입체 형상</option><option value="bearing">Three.js · 접지압</option><option value="geometry">PyVista · 기초 PNG</option><option value="plan">2D PLAN · 평면도</option><option value="section">2D SECTION · 단면도</option><option value="pressure">PyVista · 접지압 PNG</option><option value="pm">RC Beam P–M 2D / 3D</option></select>
 <button id="turn">↻ 30°</button><button id="smaller">−</button><button id="actual">100%</button><button id="larger">+</button><button id="refresh">다시 그리기</button></div>
 <div id="drawingPanel" hidden><div class="row"><select id="direction"><option value="X">X 방향 단면</option><option value="Z">Z 방향 단면</option></select><label>절단 위치<input id="fraction" type="range" min="0" max="1000" value="500" step="1"></label><span id="station"></span><button id="centerCut">중앙</button><button id="columnCut">첫 기둥</button><button id="swap">평면 ↔ 단면</button></div><svg id="drawing" viewBox="0 0 900 540"></svg></div><div id="rc" hidden><p>독립 직사각형 단면 · mm, MPa · 공칭강도 · 압축 양수 · β₁ 0.85, εc 0.003, Es 200000 MPa 고정</p><div class="params" id="bars"></div></div>
-<p id="dimensions"></p><p id="elevations"></p><p id="notice"></p><div class="row"><label>소수점 <select id="digits"><option >0</option><option >1</option><option selected>2</option><option >3</option><option >4</option><option >5</option><option >6</option></select></label></div>
-<div id="livePanel"><div class="row"><button id="fit3d">입체 맞춤</button><button id="top3d">평면</button><label><input type="checkbox" id="dots">절점 표시</label></div>
+<p id="dimensions"></p><p id="elevations"></p><p id="notice"></p><div class="row"><button id="showForces" type="button" disabled>전단력도 · 모멘트도 (SFD / BMD)</button><label>소수점 <select id="digits"><option >0</option><option >1</option><option selected>2</option><option >3</option><option >4</option><option >5</option><option >6</option></select></label></div>
+<div id="livePanel"><div class="row"><button id="fit3d">입체 맞춤</button><button id="top3d">평면</button><label><input type="checkbox" id="dots">절점 표시</label><label><input type="checkbox" id="meshEdges">Plate 경계</label></div>
 <div id="viewport"></div><div id="scaleBar"></div><small>왼쪽 회전 · 오른쪽 이동 · 휠 확대/축소 · 두 손가락 이동/확대</small><p id="edgeInfo"></p></div><img id="vtk" alt="VTK" hidden draggable="false" title="좌우 드래그 회전 · 휠 확대/축소"><div id="curves"></div>
 </article>
 <div id="output" hidden>
@@ -70,7 +70,7 @@
 <svg id="scene" viewBox="0 0 760 390" aria-label="기초 해석 모델"></svg>
 <div id="loadText"></div><div id="legend"></div><p id="info"></p></article>
 <article>
-<div class="row"><h3>Plate SFD / BMD</h3><select id="cut"><option>X 방향 · 전체 Z 폭</option><option>Z 방향 · 전체 X 폭</option></select></div>
+<div class="row"><h3>기초판 전단력도 · 모멘트도 (SFD / BMD)</h3><select id="cut"><option>X 방향 · 전체 Z 폭</option><option>Z 방향 · 전체 X 폭</option></select></div>
 <p>판 중심 국부 전단력 및 모멘트를 직교 폭으로 적분한 근사 단면력 · 점하중 위치에서 불연속이 완화될 수 있음</p>
 <div id="plots"></div></article>
 <article><h3>Support Reactions · Global</h3><p>힘 kN · 모멘트 kN·m · 절점 기준 · 아래 방향 반력은 음수</p><div class="scroll"><table id="reactions"></table></div></article>

@@ -34,6 +34,9 @@ with sync_playwright() as pw:
     page.wait_for_selector('#viewport canvas')
     assert page.input_value('#digits')=='2'
     page.check('#dots')
+    page.check('#meshEdges')
+    page.check('#corners')
+    assert page.locator('#scene .plateCorner').count()==289
     page.select_option('#mode','bearing')
     page.wait_for_selector('#scaleBar b')
     assert page.locator('#scaleBar b').count()==10

@@ -49,3 +49,5 @@ dialog::backdrop{background:#0d213d99}
 .compass{position:absolute;left:6px;bottom:6px;width:90px;font:bold 13px system-ui;pointer-events:none;background:#ffffffbc;border-radius:50%}
 .chart{min-width:0}
 #columnPressure{background:#eef5fa;padding:10px;margin:10px 0}#columnPressure select{width:auto}#columnPressure summary{cursor:pointer}
+#meshEdges{width:auto}
+#showForces{background:#006c63;color:white;font-weight:700}#showForces:disabled{opacity:.55}

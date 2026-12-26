@@ -27,13 +27,22 @@ function sectionRows(i,station){
   return [at,force,bending,width]
  })
 }
+document.getElementById('showForces').onclick=()=>{
+ $('plateTitle').textContent='기초판 전단력도 · 모멘트도'
+ $('inspection').innerHTML='<p>판 중심 단면력을 절단선 전체 폭에 걸쳐 적분한 근삿값입니다. 개구부는 제외합니다.</p>'+
+  ['X 방향 · 전체 Z 폭','Z 방향 · 전체 X 폭'].map((title,i)=>
+   '<h3>'+title+'</h3><div class="pair">'+plots(sectionRows(i),i)+'</div>').join('')
+ $('plateDialog').showModal()
+ $('plateDialog').scrollTop=0
+}
 function diagrams(){
+ $('showForces').disabled=false
  const i=($('graphCut')||$('cut')).selectedIndex
  const rows=sectionRows(i)
  $('plots').innerHTML=plots(rows,i)
 }
 function plots(rows,i){
- return ['SFD (kN)','BMD (kN·m)'].map((label,j)=>chart(rows.map(r=>[r[0],r[j+1]]),i?'Z (m)':'X (m)',label)).join('')
+ return ['전단력 SFD (kN)','모멘트 BMD (kN·m)'].map((label,j)=>chart(rows.map(r=>[r[0],r[j+1]]),i?'Z (m)':'X (m)',label)).join('')
 }
 
 function chart(rows,xname,yname){
@@ -65,7 +74,7 @@ function inspectPlate(id){
  const nodes=q.nodes.map(n=>springs.find(s=>s.node===n))
  const fmt=n=>n.toFixed(digits())
  const avg=k=>nodes.reduce((a,n)=>a+n[k]/4,0)
- $('plateTitle').textContent='Plate '+id+' · Service'
+ $('plateTitle').textContent='Plate '+id+' · 4절점 사각형 · '+q.nodes.join(' → ')
  $('inspection').innerHTML='<h3>Bearing Pressure · 평균 '+fmt(avg('pressure_kPa'))+' kPa</h3>'+
  '<p>4절점 산술평균 · 판 중심 국부 Mx, My, Mxy (kN·m/m) = '+q.moment.map(fmt).join(' / ')+' · Qx, Qy (kN/m) = '+q.shear.map(fmt).join(' / ')+'</p>'+
  '<div class="scroll"><table><tr><th>Node</th><th>X m</th><th>Z m</th><th>접지압 kPa</th><th>침하 mm</th><th>FY kN</th></tr>'+

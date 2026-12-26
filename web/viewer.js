@@ -26,7 +26,16 @@ function draw(){
  let html=''
  for(const {ns,id,value} of tiles){
   const fill=palette[flat?2:Math.min(9,Math.floor(10*(value-lo)/(hi-lo)))]
-  html+='<polygon data-id="'+id+'" stroke="#243b5666" stroke-width=".7" fill="'+fill+'" points="'+ns.map(n=>point(n.x,0,n.z)).join(' ')+'"><title>'+id+' · '+value.toFixed(digits())+'</title></polygon>'
+  html+='<polygon data-id="'+id+'" stroke="#243b56ad" stroke-width=".9" fill="'+fill+'" points="'+ns.map(n=>point(n.x,0,n.z)).join(' ')+'"><title>'+id+' · '+value.toFixed(digits())+'</title></polygon>'
+ }
+ if($('corners').checked||selectedPlate){
+  const selected=new Set(tiles.find(t=>t.id===selectedPlate)?.ns||[])
+  for(const n of springs){
+   const active=selected.has(n)
+   if(!active&&!$('corners').checked)continue
+   const [x,y]=point(n.x,0,n.z)
+   html+='<circle class="plateCorner" pointer-events="none" cx="'+x+'" cy="'+y+'" r="'+(active?4:2)+'" stroke="white" stroke-width=".7" fill="'+(active?'#bd1738':'#122d44')+'"/>'
+  }
  }
  const ped=model.foundation_options.pedestal
  for(const [key,[a,b]] of Object.entries(model.members)){
@@ -129,7 +138,7 @@ function draw(){
  $('selection').textContent=tile?tile.id+'  ·  '+$('metric').selectedOptions[0].text+'  '+tile.value.toFixed(digits())+'  ·  '+tile.ns.map(n=>n.node).join(', '):'판을 클릭하면 해당 수치가 표에 강조됩니다.'
  if(tile) $('scene').querySelector('[data-id="'+tile.id+'"]').classList.add('active')
  $('legend').innerHTML=lo.toFixed(digits())+'<i style="background:'+(flat?palette[2]:'linear-gradient(to right,'+palette.join(',')+')')+'"></i>'+hi.toFixed(digits())
- $('info').textContent=tiles.length+' Plates · '+(m<2?'판별 4절점 평균 (상단 수치는 절점 기준)':'판 중심 국부축 값')+' · 드래그 회전'
+ $('info').textContent=tiles.length+' Plates · 4절점 사각형 · '+(m<2?'판별 4절점 평균 (상단 수치는 절점 기준)':'판 중심 국부축 값')+' · 드래그 회전'
 }
 $('scene').onpointerdown=e=>{
  const x=e.clientX,y=e.clientY,start=angle,id=e.target.dataset.id
@@ -162,7 +171,7 @@ $('loads').onclick=()=>{
 $('iso').onclick=()=>{plan=false;angle=.62;draw()}
 $('top').onclick=()=>{plan=true;draw()}
 
-for(const [id,name] of Object.entries({globalAxes:'Global XYZ',beamAxes:'Beam xyz',plateAxes:'Plate xyz',nodeIDs:'Node ID',plateIDs:'Plate ID',rxns:'반력 · FY kN'})){
+for(const [id,name] of Object.entries({corners:'판 꼭짓점',globalAxes:'Global XYZ',beamAxes:'Beam xyz',plateAxes:'Plate xyz',nodeIDs:'Node ID',plateIDs:'Plate ID',rxns:'반력 · FY kN'})){
  const label=document.createElement('label'),input=document.createElement('input')
  input.type='checkbox'
  input.id=id

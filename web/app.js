@@ -27,6 +27,7 @@ function reset(values){
  run()
 }
 function invalidate(){
+ $('showForces').disabled=true
  syncShapes()
  preview(false)
  $('output').hidden=true
